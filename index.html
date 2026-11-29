@@ -315,7 +315,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-11-29.2';
+const APP_BUILD='2026-11-29.3';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -1729,7 +1729,9 @@ async function jobSheetModal(id){
     const subject='Job Sheet '+(j.job||id)+(j.customer?' - '+j.customer:''), who=j.contact||j.customerName||'';
     const body='Dear '+(who||'Sir / Madam')+',\n\nPlease find attached the job sheet for the work carried out by Key Engineering'+(j.site?' at '+j.site:'')+(j.date?' on '+uk(String(j.date).slice(0,10)):'')+'.\n\nIf you have any questions please reply to this email or call us on 01246 413524.\n\nKind regards,\nKey Engineering (Chesterfield) Ltd\nTel: 01246 413524';
     const file=new File([r.blob],r.filename,{type:'application/pdf'});
-    if(navigator.canShare&&navigator.canShare({files:[file]})){ await navigator.share({files:[file],title:subject,text:body}); return; }   // iPad / phone: pick Mail and the PDF is attached
+    if(navigator.canShare&&navigator.canShare({files:[file]})){   // iPad / phone: share ONLY the PDF (adding text makes Mail paste raw code into the email); the wording goes on the clipboard
+    try{ await navigator.clipboard.writeText('Subject: '+subject+'\n\n'+body); q('#jtMsg').innerHTML='Email wording copied - in Mail, <b>paste it</b> into the message. Pick Mail from the share sheet next.'; }catch(e){ q('#jtMsg').textContent='Pick Mail from the share sheet. Use "Copy email text" for the wording.'; }
+    await navigator.share({files:[file]}); return; }
     const a=document.createElement('a'); a.href=URL.createObjectURL(r.blob); a.download=r.filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
     q('#jtMsg').innerHTML='PDF saved to your Downloads as <b>'+esc(r.filename)+'</b>. The email is opening - <b>attach that PDF</b> before you send it.';
     setTimeout(()=>{ location.href='mailto:'+encodeURIComponent(q('#jtTo').value.trim()).replace(/%40/g,'@').replace(/%2C/g,',')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body+'\n\n[Attach the PDF "'+r.filename+'" from your Downloads]'); },600);
