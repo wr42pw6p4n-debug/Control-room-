@@ -10,7 +10,7 @@
  --accent:#f2a900;--accent-dark:#cc8500;--navy:#101d2d;--navy2:#1b2e43;
  --red:#c62828;--amber:#a96500;--green:#147a43;
  --redbg:#fff0ef;--ambbg:#fff5df;--grnbg:#e8f7ed;
- --shadow:0 8px 24px rgba(18,35,54,.07);--radius:16px;
+ --shadow:0 8px 24px rgba(18,35,54,.07);--radius:16px;color-scheme:light dark;
 }
 @media(prefers-color-scheme:dark){
  :root{--bg:#0d141d;--card:#151f2b;--ink:#eef3f8;--mute:#9babbc;--line:#2b3949;
@@ -28,6 +28,9 @@ header .who{color:#aebccb;font-size:11px;white-space:nowrap}
 header #synced{display:none}
 header button{padding:6px 11px;font-size:13px}
 button,select,input{font:inherit;color:inherit}
+textarea{font:inherit;color:inherit}
+input,select,textarea{background-color:var(--card);color:var(--ink);color-scheme:light dark}   /* phones/iPads in dark mode: typed text and boxes stay readable */
+::placeholder{color:var(--mute);opacity:.8}
 button{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px 13px;cursor:pointer;transition:transform .15s,box-shadow .15s,border-color .15s;box-shadow:0 1px 2px rgba(0,0,0,.03)}
 button:hover{transform:translateY(-1px);box-shadow:0 5px 13px rgba(0,0,0,.1);border-color:var(--accent)}
 button:active{transform:translateY(0)}
@@ -312,7 +315,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-11-29.1';
+const APP_BUILD='2026-11-29.2';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
