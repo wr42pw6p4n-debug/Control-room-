@@ -315,7 +315,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-11-29.3';
+const APP_BUILD='2026-11-29.4';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -1695,7 +1695,7 @@ async function jobSheetModal(id){
   const fld=(k,l,rows)=>`<label class="small" style="display:block;margin-top:8px">${l}${rows?`<textarea data-f="${k}" rows="${rows}" style="width:100%">${esc(d[k]||'')}</textarea>`:`<input data-f="${k}" class="fld" style="width:100%" value="${esc(d[k]||'')}">`}</label>`;
   m.innerHTML=`<div class="card" style="max-height:94vh;overflow:auto;max-width:720px;width:100%"><h2>Job sheet ${esc(d.job||id)} <span class="pill grey">${esc(d.status||'')}</span></h2>
    <p class="small mute">${esc([d.type,d.date?uk(String(d.date).slice(0,10)):'',(d.engineers||[]).join(', ')].filter(Boolean).join(' · '))}${d.customerName?' · signed by '+esc(d.customerName):''}</p>
-   ${fld('customer','Customer')}${fld('site','Site')}${fld('equipment','Equipment')}${fld('comments','Work carried out',5)}${fld('defects','Defects / repairs found',3)}
+   ${fld('customer','Customer')}${fld('order','Customer order no.')}${fld('site','Site')}${fld('equipment','Equipment')}${fld('comments','Work carried out',5)}${fld('defects','Defects / repairs found',3)}
    <div class="small" style="margin-top:8px"><b>Materials</b> <span class="mute">(edit these in the Job Manager)</span><br>${mats.length?mats.map(esc).join('<br>'):'<span class="mute">None recorded</span>'}</div>
    <div style="margin-top:14px;border-top:2px solid var(--line);padding-top:12px"><label style="display:block"><b>Final total (£)</b> <span class="small mute">- typed by the office, not shown to customers or engineers</span>
     <input id="jtTot" type="number" step="0.01" min="0" class="fld" style="width:200px;font-size:18px;font-weight:700" value="${tot&&tot.total!=null?esc(tot.total):''}" placeholder="0.00"></label>
