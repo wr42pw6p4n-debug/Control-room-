@@ -315,7 +315,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-11-30.2';
+const APP_BUILD='2026-11-30.3';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -2462,7 +2462,8 @@ async function viewMoney(){
   if(!moneyData&&!moneyBusy){ moneyBusy=true; el.innerHTML='<div class="card"><p class="mute">Working out the figures…</p></div>'; try{ moneyData=await getAll('js_final_totals','select=job_id,total,note,updated_at'); }catch(e){ moneyData=[]; } moneyBusy=false; }
   if(!moneyData){ return; }
   const ft={}; moneyData.forEach(t=>ft[t.job_id]=t);
-  const rows=(D.jobs||[]).map(j=>{ const d=j.data||{}, t=ft[j.id], typed=t&&t.total!=null?+t.total:null, est=+d.totalCost||0;
+  const internal=n=>/^\s*key\s+engineering/i.test(String(n||''));   // our own jobs are a cost, not income
+  const rows=(D.jobs||[]).filter(j=>!internal((j.data||{}).customer)).map(j=>{ const d=j.data||{}, t=ft[j.id], typed=t&&t.total!=null?+t.total:null, est=+d.totalCost||0;
     const iv=(d.invoice&&typeof d.invoice==='object')?d.invoice:{}, snap=iv.snapshot&&iv.snapshot.net!=null?(+iv.snapshot.net)/100:null;   // invoice = {status:'invoiced', invoicedOn, snapshot:{net,vat,gross} in pence}
     const inv=(String(iv.status||'').toLowerCase()==='invoiced'||!!String(iv.invoicedOn||'').trim())?(String(iv.invoicedOn||'').slice(0,10)||'yes'):'';
     const value=typed!=null?typed:(snap!=null?snap:est), st=String(d.status||''), done=/complete/i.test(st);
