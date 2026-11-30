@@ -315,7 +315,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-11-29.5';
+const APP_BUILD='2026-11-29.6';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -1680,8 +1680,8 @@ async function jsSheetPdf(j,totalText){
     await Promise.all([...doc.images].map(im=>im.complete?1:new Promise(r=>{ im.onload=im.onerror=r; setTimeout(r,6000); }))); if(doc.fonts&&doc.fonts.ready) await doc.fonts.ready.catch(()=>{});
     const canvas=await html2canvas(sheet,{scale:2,useCORS:true,backgroundColor:'#ffffff',windowWidth:1000});
     const {jsPDF}=window.jspdf, pdf=new jsPDF('p','mm','a4'), pageW=pdf.internal.pageSize.getWidth(), pageH=pdf.internal.pageSize.getHeight(), imgW=pageW, imgH=canvas.height*imgW/canvas.width;
-    if(imgH<=pageH) pdf.addImage(canvas.toDataURL('image/jpeg',0.92),'JPEG',0,0,imgW,imgH);
-    else{ let y=0, remaining=canvas.height; const pageCanvasH=canvas.width*pageH/imgW; while(remaining>0){ const sliceH=Math.min(pageCanvasH,remaining), c=document.createElement('canvas'); c.width=canvas.width; c.height=sliceH; c.getContext('2d').drawImage(canvas,0,y,canvas.width,sliceH,0,0,canvas.width,sliceH); if(y>0) pdf.addPage(); pdf.addImage(c.toDataURL('image/jpeg',0.92),'JPEG',0,0,imgW,sliceH*imgW/canvas.width); y+=sliceH; remaining-=sliceH; } }
+    const k=Math.min(pageW/imgW,pageH/imgH), w=imgW*k, h=imgH*k;   // always ONE page: shrink to fit the A4 sheet
+    pdf.addImage(canvas.toDataURL('image/jpeg',0.92),'JPEG',(pageW-w)/2,0,w,h);
     const safe=t=>String(t||'').replace(/[\\\/:*?"<>|]/g,'-').trim();
     return {blob:pdf.output('blob'),filename:'Job '+safe(j.job)+' - '+safe(j.customer)+'.pdf'};
   } finally { fr.remove(); }
@@ -1703,7 +1703,7 @@ async function jobSheetModal(id){
     ${tot&&tot.updated_at?`<div class="small mute" style="margin-top:4px">Last saved ${esc(new Date(tot.updated_at).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))}${tot.updated_by?' by '+esc(tot.updated_by):''}</div>`:''}</div>
    <label class="small" style="display:block;margin-top:10px">Email to <input id="jtTo" class="fld" style="width:100%" value="${esc(d.email||'')}" placeholder="customer@example.com"></label>
    <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="jtInc" checked> Include the final total in the email (when one is entered)</label>
-   <p style="margin:12px 0 0;display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="jtSave">Save</button><button id="jtView">👁 View / print sheet</button><button id="jtPdf">⬇ PDF</button><button id="jtMail">✉ Draft email</button><button id="jtShare">📎 Attach / send PDF</button><button id="jtCopy">Copy email text</button><button id="jtWeek">Go to its week</button><button id="jtX">Close</button></p><div class="small" id="jtMsg" style="margin-top:6px"></div></div>`;
+   <p style="margin:12px 0 0;display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="jtSave">Save</button><button id="jtView">👁 View / print sheet</button><button id="jtPdf">⬇ PDF</button><button id="jtMail" class="primary">✉ Email to customer</button><button id="jtWeek">Go to its week</button><button id="jtX">Close</button></p><div class="small" id="jtMsg" style="margin-top:6px"></div></div>`;
   document.body.appendChild(m); const q=s=>m.querySelector(s), close=()=>m.remove(); m.onclick=ev=>{ if(ev.target===m) close(); }; q('#jtX').onclick=close;
   q('#jtWeek').onclick=()=>{ close(); const wk=((d.time||[])[0]||{}).date||d.date||''; if(wk) weekStart=monday(wk); tab='week'; store.set('tab',tab); render(); };
   // the email: built from what is on screen right now (so edits are included even before Save), always saves first
@@ -1724,23 +1724,29 @@ async function jobSheetModal(id){
   const busy=(b,txt,fn)=>async()=>{ const o=b.textContent; b.disabled=true; b.textContent=txt; try{ await fn(); }catch(e){ if(!(e&&e.name==='AbortError')) q('#jtMsg').innerHTML='<span class="err">'+esc(e.message||e)+'</span>'; } b.disabled=false; b.textContent=o; };
   q('#jtView').onclick=async()=>{ await q('#jtSave').onclick({auto:true}); const w=window.open('','_blank'); const html=jsSheetDoc(curJob(),totTxt(),'<div style="position:sticky;top:0;background:#fffbe6;border-bottom:1px solid #e5cf6b;padding:8px 12px;font:14px sans-serif" class="noprint">Press <b>Print</b> (Ctrl+P) to print or save as PDF. <button onclick="print()">🖨 Print</button><style>@media print{.noprint{display:none!important}}</style></div>'); if(w){ w.document.open(); w.document.write(html); w.document.close(); } else q('#jtMsg').textContent='Your browser blocked the new tab - allow pop-ups and try again.'; };
   q('#jtPdf').onclick=busy(q('#jtPdf'),'Making PDF…',async()=>{ await q('#jtSave').onclick({auto:true}); const r=await jsSheetPdf(curJob(),totTxt()); const a=document.createElement('a'); a.href=URL.createObjectURL(r.blob); a.download=r.filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),4000); q('#jtMsg').textContent='Saved "'+r.filename+'".'; });
-  const mailParts=()=>{ const j=curJob(), subject='Job Sheet '+(j.job||id)+(j.customer?' - '+j.customer:''), who=j.contact||j.customerName||'';
-    const body='Dear '+(who||'Sir / Madam')+',\n\nPlease find attached the job sheet for the work carried out by Key Engineering'+(j.site?' at '+j.site:'')+(j.date?' on '+uk(String(j.date).slice(0,10)):'')+(j.order?' (your order no. '+j.order+')':'')+'.\n\nIf you have any questions please reply to this email or call us on 01246 413524.\n\nKind regards,\nKey Engineering (Chesterfield) Ltd\nTel: 01246 413524';
-    return {j,subject,body}; };
-  // 1) the drafted email: opens your mail app with the address, subject and wording already filled in (nothing is sent until you press Send)
-  q('#jtMail').onclick=busy(q('#jtMail'),'Opening…',async()=>{
-    await q('#jtSave').onclick({auto:true}); const p=mailParts();
-    q('#jtMsg').innerHTML='Email drafted. Next tap <b>📎 Attach PDF</b> to add the job sheet, or attach the PDF you saved.';
-    location.href='mailto:'+encodeURIComponent(q('#jtTo').value.trim()).replace(/%40/g,'@').replace(/%2C/g,',')+'?subject='+encodeURIComponent(p.subject)+'&body='+encodeURIComponent(p.body);
-  });
-  // 2) the PDF: share sheet on iPad/phone (PDF only - adding text makes Mail paste raw code), a download on a laptop
-  q('#jtShare').onclick=busy(q('#jtShare'),'Making PDF…',async()=>{
-    await q('#jtSave').onclick({auto:true}); const p=mailParts(), r=await jsSheetPdf(p.j,totTxt()), file=new File([r.blob],r.filename,{type:'application/pdf'});
-    if(navigator.canShare&&navigator.canShare({files:[file]})){ await navigator.share({files:[file]}); return; }
+  const b64=blob=>new Promise((res,rej)=>{ const f=new FileReader(); f.onload=()=>res(String(f.result).split(',')[1]); f.onerror=rej; f.readAsDataURL(blob); });
+  // ONE button: saves, makes the 1-page PDF and emails it (PDF attached, short message, subject filled in) to the address in the box
+  q('#jtMail').onclick=busy(q('#jtMail'),'Sending…',async()=>{
+    const to=q('#jtTo').value.trim();
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.split(/[,;]/)[0].trim())){ q('#jtMsg').innerHTML='<span class="err">Type the customer\'s email address in the "Email to" box first.</span>'; return; }
+    await q('#jtSave').onclick({auto:true});
+    const j=curJob(), r=await jsSheetPdf(j,totTxt());
+    const subject='Job Sheet '+(j.job||id)+(j.customer?' - '+j.customer:'')+(j.site?', '+j.site:''), who=j.contact||j.customerName||'';
+    const body='Dear '+(who||'Sir / Madam')+',\n\nPlease find attached the job sheet for the work carried out'+(j.site?' at '+j.site:'')+(j.date?' on '+uk(String(j.date).slice(0,10)):'')+(j.order?' (order no. '+j.order+')':'')+'.\n\nIf you have any questions please reply to this email or call us on 01246 413524.\n\nKind regards,\nKey Engineering (Chesterfield) Ltd\nTel: 01246 413524';
+    // 1) sent straight from the system with the PDF attached
+    try{
+      const res=await fetch(SB.url+'/functions/v1/send-job-sheet',{method:'POST',headers:{'Content-Type':'application/json',apikey:SB.key,Authorization:'Bearer '+await token()},body:JSON.stringify({to,subject,text:body,filename:r.filename,pdf_base64:await b64(r.blob)})});
+      const out=await res.json().catch(()=>({}));
+      if(res.ok&&out.ok){ q('#jtMsg').innerHTML='✅ <b>Sent</b> to '+esc(to)+' with the job sheet PDF attached (a copy went to the office inbox).'; return; }
+      if(out.error&&out.error!=='not_configured'&&res.status!==503) throw new Error(out.error==='send_failed'?'The email could not be sent. '+(out.detail||''):out.error);
+    }catch(e){ if(e&&/Only the office|sign in|valid|Missing|too large/i.test(e.message||'')) throw e; }
+    // 2) fallback until sending is switched on: PDF + a drafted email
+    const file=new File([r.blob],r.filename,{type:'application/pdf'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){ q('#jtMsg').textContent='Automatic sending is not switched on yet - choose Mail from the share sheet to send the PDF.'; await navigator.share({files:[file]}); return; }
     const a=document.createElement('a'); a.href=URL.createObjectURL(r.blob); a.download=r.filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
-    q('#jtMsg').innerHTML='PDF saved to Downloads as <b>'+esc(r.filename)+'</b> - drag it into your email.';
+    q('#jtMsg').innerHTML='Automatic sending is not switched on yet. PDF saved to Downloads as <b>'+esc(r.filename)+'</b> - an email is opening, drag the PDF into it.';
+    setTimeout(()=>{ location.href='mailto:'+encodeURIComponent(to).replace(/%40/g,'@').replace(/%2C/g,',')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body); },500);
   });
-  q('#jtCopy').onclick=async()=>{ await q('#jtSave').onclick({auto:true}); const t=mailText(); const ok=await copyText('Subject: '+t.subject+'\n\n'+t.body); q('#jtMsg').textContent=ok===false?'Could not copy.':'Email text copied - paste it into a new email.'; };
   q('#jtSave').onclick=async(ev)=>{
     const b=q('#jtSave'); b.disabled=true; q('#jtMsg').textContent='Saving…';
     try{
