@@ -315,7 +315,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-11-29.6';
+const APP_BUILD='2026-11-30.1';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -2462,17 +2462,19 @@ async function viewMoney(){
   if(!moneyData){ return; }
   const ft={}; moneyData.forEach(t=>ft[t.job_id]=t);
   const rows=(D.jobs||[]).map(j=>{ const d=j.data||{}, t=ft[j.id], typed=t&&t.total!=null?+t.total:null, est=+d.totalCost||0;
-    const value=typed!=null?typed:est, st=String(d.status||''), done=/complete/i.test(st), inv=String(d.invoice||'').trim();
-    return {id:j.id,job:d.job||'',cust:d.customer||'(no customer)',site:d.site||'',date:String(d.date||j.updated_at||'').slice(0,10),value,typed:typed!=null,done,inv,st}; });
+    const iv=(d.invoice&&typeof d.invoice==='object')?d.invoice:{}, snap=iv.snapshot&&iv.snapshot.net!=null?(+iv.snapshot.net)/100:null;   // invoice = {status:'invoiced', invoicedOn, snapshot:{net,vat,gross} in pence}
+    const inv=(String(iv.status||'').toLowerCase()==='invoiced'||!!String(iv.invoicedOn||'').trim())?(String(iv.invoicedOn||'').slice(0,10)||'yes'):'';
+    const value=typed!=null?typed:(snap!=null?snap:est), st=String(d.status||''), done=/complete/i.test(st);
+    return {id:j.id,job:d.job||'',cust:d.customer||'(no customer)',site:d.site||'',date:String(d.date||j.updated_at||'').slice(0,10),value,typed:typed!=null||snap!=null,done,inv,st}; });
   const month=todayIso().slice(0,7), yr=todayIso().slice(0,4), sum=a=>a.reduce((x,r)=>x+r.value,0);
-  const toBill=rows.filter(r=>r.done&&!r.inv).sort((a,b)=>a.date<b.date?-1:1), billed=rows.filter(r=>r.inv);
+  const toBill=rows.filter(r=>r.done&&!r.inv).sort((a,b)=>a.date<b.date?-1:1), billed=rows.filter(r=>r.inv&&r.inv!=='yes').concat(rows.filter(r=>r.inv==='yes'));
   const noTotal=toBill.filter(r=>!r.typed);
   const older=toBill.filter(r=>r.date&&r.date<addDays(todayIso(),-14));
   const months=[]; for(let i=5;i>=0;i--){ const d=new Date(); d.setDate(1); d.setMonth(d.getMonth()-i); const k=d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0'); const mr=rows.filter(r=>r.date.slice(0,7)===k&&(r.done||r.inv)); months.push({k,l:d.toLocaleDateString('en-GB',{month:'short'}),v:sum(mr),n:mr.length}); }
   const mx=Math.max(1,...months.map(m=>m.v));
   const byC={}; rows.filter(r=>r.date.slice(0,4)===yr&&(r.done||r.inv)).forEach(r=>{ (byC[r.cust]=byC[r.cust]||{v:0,n:0}); byC[r.cust].v+=r.value; byC[r.cust].n++; });
   const top=Object.entries(byC).sort((a,b)=>b[1].v-a[1].v).slice(0,8), topMax=Math.max(1,...top.map(t=>t[1].v));
-  const tbl=l=>l.length?`<div class="wrap"><table><thead><tr><th>Job</th><th>Customer</th><th>Date</th><th class="r">Value</th><th></th></tr></thead><tbody>${l.map(r=>`<tr><td>${esc(r.job)}</td><td>${esc(r.cust)}<div class="mute small">${esc(r.site)}</div></td><td>${esc(r.date?uk(r.date):'')}</td><td class="r">${r.value?gbp(r.value):'<span class="mute">no total</span>'}${r.typed?'':' <span class="mute small" title="Estimated from the job sheet, no final total typed yet">est.</span>'}</td><td><button class="ghost" data-mj="${esc(r.id)}">Open sheet</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="mute">Nothing here. 🎉</p>';
+  const tbl=l=>l.length?`<div class="wrap"><table><thead><tr><th>Job</th><th>Customer</th><th>Job date</th><th class="r">Value</th><th></th></tr></thead><tbody>${l.map(r=>`<tr><td>${esc(r.job)}</td><td>${esc(r.cust)}<div class="mute small">${esc(r.site)}</div></td><td>${esc(r.date?uk(r.date):'')}${r.inv&&r.inv!=='yes'?'<div class="mute small">invoiced '+esc(uk(r.inv))+'</div>':''}</td><td class="r">${r.value?gbp(r.value):'<span class="mute">no total</span>'}${r.typed?'':' <span class="mute small" title="Estimated from the job sheet, no final total typed yet">est.</span>'}</td><td><button class="ghost" data-mj="${esc(r.id)}">Open sheet</button></td></tr>`).join('')}</tbody></table></div>`:'<p class="mute">Nothing here. 🎉</p>';
   el.innerHTML=`
   <div class="tiles">
     <div class="tile ${toBill.length?'amber':'green'}"><b>${gbp(sum(toBill))}</b><span>Done but not yet invoiced (${toBill.length} jobs)</span></div>
@@ -2483,10 +2485,10 @@ async function viewMoney(){
   </div>
   <div class="card"><h2>Work completed, last 6 months</h2>
     <div style="display:flex;align-items:flex-end;gap:12px;height:170px;padding:10px 4px 0">${months.map(m=>`<div style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:100%"><div class="small" style="font-weight:700">${m.v?gbp(m.v).replace('.00',''):''}</div><div title="${m.n} jobs" style="width:100%;max-width:70px;height:${Math.max(3,Math.round(m.v/mx*120))}px;background:linear-gradient(180deg,#2f6bff,#1b3fa0);border-radius:8px 8px 3px 3px"></div><div class="mute small" style="margin-top:6px">${m.l}</div></div>`).join('')}</div>
-    <p class="mute small" style="margin:10px 0 0">Uses the final total you typed on the job sheet; where none is typed it falls back to the estimate from the sheet. Job sheets with an invoice number count as billed.</p></div>
+    <p class="mute small" style="margin:10px 0 0">Uses the final total you typed on the job sheet; where none is typed it falls back to the estimate from the sheet. A job counts as billed when it has been marked invoiced in the invoice worksheet; its value is then the net (before VAT) amount invoiced.</p></div>
   <div class="card"><h2>To invoice <span class="mute small">oldest first</span></h2>${tbl(toBill)}</div>
   <div class="card"><h2>Biggest customers this year</h2>${top.length?top.map(([c,v])=>`<div style="display:flex;align-items:center;gap:10px;margin:7px 0"><div style="width:200px;max-width:38%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(c)}</div><div style="flex:1;background:var(--bg);border-radius:6px;height:18px"><div style="width:${Math.round(v.v/topMax*100)}%;height:100%;border-radius:6px;background:#2f6bff"></div></div><div style="width:110px;text-align:right;font-weight:700">${gbp(v.v)}</div></div>`).join(''):'<p class="mute">No completed jobs yet this year.</p>'}</div>
-  <div class="card"><h2>Recently billed</h2>${tbl(billed.sort((a,b)=>a.date<b.date?1:-1).slice(0,10))}</div>`;
+  <div class="card"><h2>Recently billed</h2>${tbl(billed.sort((a,b)=>String(a.inv)<String(b.inv)?1:-1).slice(0,10))}</div>`;
   el.querySelectorAll('[data-mj]').forEach(b=>b.onclick=()=>jobSheetModal(b.dataset.mj));
 }
 // ---------- shell ----------
