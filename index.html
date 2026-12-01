@@ -251,6 +251,7 @@ tr.hsoon td{background:var(--ambbg)}
     <section id="v-register" class="hide"></section>
     <section id="v-diary" class="hide"></section>
     <section id="v-notes" class="hide"></section>
+    <section id="v-breakdowns" class="hide"></section>
     <section id="v-money" class="hide"></section>
     <section id="v-backups" class="hide"></section>
   <p id="buildTag" class="small mute" style="text-align:center;margin:24px 0 8px"></p>
@@ -315,7 +316,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-11-30.3';
+const APP_BUILD='2026-12-01.3';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -358,10 +359,11 @@ async function load(){
   D.jobsBlocked = jobs === null; D.jobs = jobs || [];
   D.portals = portals; D.fleet = fleet; D.staffPhones = sph; D.tracker = trk; D.visits = (prof[0]&&prof[0].role==='admin')?visits:[];
   const pinMap={}; pins.forEach(x=>{ pinMap[x.name_key]=x.pin; });
-  D.custs = (prof[0]&&(prof[0].role==='admin'||prof[0].name==='keyengineeringstaff'))?custs.map(c=>Object.assign({},c,{data:Object.assign({},c.data,{customerpin:pinMap[c.name_key]||''})})):[]; D.hol = {staff:hStaff, bank:hBank, allow:{}, reqs:hReqs, approvers:hApp.map(a=>a.user_id), work:bhw}; hAllow.forEach(a=>{ D.hol.allow[a.staff+'|'+a.year]=num(a.allowance); });
+  D.custs = (prof[0]&&(prof[0].role==='admin'||prof[0].name==='keyengineeringstaff'))?custs.map(c=>Object.assign({},c,{data:Object.assign({},c.data,{customerpin:pinMap[c.name_key]||''})})):custs.map(c=>Object.assign({},c,{data:Object.assign({},c.data,{customerpin:''})}));   // engineers see the customer list, never the PINs D.hol = {staff:hStaff, bank:hBank, allow:{}, reqs:hReqs, approvers:hApp.map(a=>a.user_id), work:bhw}; hAllow.forEach(a=>{ D.hol.allow[a.staff+'|'+a.year]=num(a.allowance); });
   D.reports = reports; D.folders = folders; D.profile = prof[0]||null;
   D.comps = {}; comps.forEach(c=>D.comps[c.key]=c);
   D.pos = pos; D.bookings = bks; D.people = people; D.phones = {}; phones.forEach(x=>D.phones[x.user_id]=x.phone); D.mats = {}; mats.forEach(m=>D.mats[m.job_id]=num(m.amount)); D.loaded = new Date();
+  D.breakdowns = await getAll('breakdowns','select=*&order=reported_on.desc,created_at.desc').catch(()=>[]);
   D.poAdmin = await api('/rest/v1/rpc/po_is_admin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.json()).then(v=>v===true).catch(()=>false);
   D.quotes = await getAll('quote_requests','select=id,created_at,requested_by,engineer_name,customer,site,contact_name,contact_phone,contact_email,work_type,equipment,description,urgency,needed_by,status,quote_ref,office_note,status_updated_at&order=created_at.desc').catch(()=>[]);
   D.lts = await getAll('load_certs','select=id,cert_no,test_type,customer,site,location,equip,engineer,test_date,result,swl,created_at,data&order=created_at.desc').catch(()=>[]);
@@ -1417,6 +1419,7 @@ function viewHols(){
 // There is deliberately no password field: keep logins in a proper password manager.
 const PORTAL_DEFAULT_URL = 'https://wr42pw6p4n-debug.github.io/Report-sheet/portal.html';
 const portalOK = () => !!(D.profile && D.profile.role==='admin');
+const canLog = () => !!(D.profile && (D.profile.role==='admin' || (D.profile.role==='engineer' && D.profile.name!=='keyengineeringstaff')));   // may log / edit breakdowns
 let portalQ = '', portalEdit = null;
 const portalUrl = u => { u=String(u||'').trim(); if(!u) return ''; if(!/^[a-z][a-z0-9+.-]*:/i.test(u)) u='https://'+u; return /^https?:\/\//i.test(u)?u:''; };
 async function copyText(t){
@@ -1472,12 +1475,27 @@ async function docsModal(nameKey, custName){
   };
   paint();
 }
+// ---------- staff access codes: each person on the shared staff login has their own 4-digit code (checked on the server) ----------
+async function renderStaffCodes(){
+  const box=$('staffCodes'); if(!box) return; box.classList.remove('hide');
+  box.innerHTML='<h2>Staff access codes</h2><p class="mute small">Loading…</p>';
+  let have={}; try{ const r=await (await api('/rest/v1/rpc/staff_code_status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json(); (Array.isArray(r)?r:[]).forEach(x=>{ have[String(x.name).toLowerCase()]=x.updated_at; }); }catch(e){}
+  const names=(D.staffPhones||[]).map(x=>x.name).filter(Boolean);
+  box.innerHTML=`<h2>Staff access codes <span class="mute small">for the shared staff login</span></h2>
+  <p class="small mute">Everyone who uses the shared staff login picks their name and types <b>their own</b> 4-digit code, so nobody can sign in as someone else. A code is shown <b>once</b> when you make it - write it down for that person. Making a new code stops the old one working.</p>
+  <div class="wrap"><table>${names.map(n=>`<tr><td><b>${esc(n)}</b></td><td>${have[n.toLowerCase()]?'<span class="pill green">Code set '+esc(uk(String(have[n.toLowerCase()]).slice(0,10)))+'</span>':'<span class="pill red">No code yet</span>'}</td><td><button data-scmake="${esc(n)}">${have[n.toLowerCase()]?'Make a new code':'Make a code'}</button> ${have[n.toLowerCase()]?`<button class="ghost" data-scrm="${esc(n)}">Remove</button>`:''}</td></tr>`).join('')||'<tr><td class="mute">No staff names set up yet (Bookings tab, engineer mobile numbers).</td></tr>'}</table></div><div id="scShow"></div>`;
+  box.querySelectorAll('[data-scmake]').forEach(b=>b.onclick=async()=>{ const n=b.dataset.scmake; if(have[n.toLowerCase()]&&!confirm('Make a new code for '+n+'? Their old code will stop working.')) return; b.disabled=true;
+    try{ const r=await (await api('/rest/v1/rpc/staff_code_make',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_name:n})})).json(); if(typeof r!=='string') throw new Error(r&&r.message||'failed');
+      await renderStaffCodes(); $('scShow').innerHTML=`<div class="note" style="font-size:18px;margin-top:10px"><b>${esc(n)}'s code: <span style="font-size:32px;letter-spacing:6px">${esc(r)}</span></b><br><span class="small">Write this down and give it to ${esc(n)} - it won't be shown again.</span></div>`; }
+    catch(e){ alert('Could not make the code: '+(e.message||e)); b.disabled=false; } });
+  box.querySelectorAll('[data-scrm]').forEach(b=>b.onclick=async()=>{ if(!confirm('Remove '+b.dataset.scrm+'\'s code? They will be able to sign in without one until you make a new code.')) return; try{ await api('/rest/v1/rpc/staff_code_remove',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_name:b.dataset.scrm})}); renderStaffCodes(); }catch(e){ alert(e.message||e); } });
+}
 // ----- Key Engineering customer portal logins: company name + 6-digit PIN (customers.data.customerpin, checked by the portal) -----
 let pinQ = '';
 function viewPortals(){
   $('v-portals').classList.toggle('ro',!portalOK());
   const withPin=D.custs.filter(c=>String((c.data&&c.data.customerpin)||'').trim()).length;
-  $('v-portals').innerHTML=`<div class="card"><h2>Customer portal logins <span class="mute small" id="pinCount">${withPin} of ${D.custs.length} customers have access</span></h2>
+  $('v-portals').innerHTML=`<div class="card hide" id="staffCodes"></div><div class="card"><h2>Customer portal logins <span class="mute small" id="pinCount">${withPin} of ${D.custs.length} customers have access</span></h2>
     <div class="bar" style="box-shadow:none;padding:0;border:0">
       <input id="pinSearch" type="search" placeholder="Search customer or PIN…" value="${esc(pinQ)}" style="flex:1;min-width:200px" autocomplete="off">
       <label class="small mute" style="flex:1;min-width:220px">Portal address (for the copied login message)<input id="pinPortal" placeholder="https://…" value="${esc(store.get('portal_url')||PORTAL_DEFAULT_URL)}" style="width:100%"></label>
@@ -1485,6 +1503,7 @@ function viewPortals(){
     <div class="note" style="margin-top:12px">Customers sign in to the portal with their <b>company name</b> and their own <b>6-digit PIN</b>. A PIN belongs to one customer only. Making a new PIN stops the old one working straight away. Customers appear here once they have been added in the Crane Service Report app.</div>
     <div id="pinList"></div></div>
   <div class="section-kicker">Customers' own supplier portals</div><div id="pSupp"></div>`;
+  if(portalOK()) renderStaffCodes();
   const list=()=>{
     const rs=D.custs.map(c=>({key:c.name_key,name:String((c.data&&c.data.customer)||c.name_key),pin:String((c.data&&c.data.customerpin)||'').trim()}))
       .filter(r=>!pinQ.trim()||(r.name+' '+r.pin).toLowerCase().includes(pinQ.trim().toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name));
@@ -1883,16 +1902,86 @@ function viewVisits(){
   $('v-visits').querySelectorAll('button[data-vh]').forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ await api('/rest/v1/visit_requests?id=eq.'+encodeURIComponent(b.dataset.vh),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({status:'handled',handled_by:(store.get('session')||{}).uid})}); await load(); render(); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; } });
 }
 
+// ---------- breakdown log + adding a customer who has no service / inspection yet ----------
+const bdTable=(l,sc)=>l.length?`<div class="wrap"><table><thead><tr><th>Date</th>${sc?'<th>Customer</th>':''}<th>Crane</th><th>Fault</th><th>Action / cause</th><th>Status</th><th></th></tr></thead><tbody>${l.map(b=>`<tr><td>${esc(uk(String(b.reported_on).slice(0,10)))}</td>${sc?'<td><b>'+esc(b.customer)+'</b></td>':''}<td>${esc(b.crane_no||'')}<div class="mute small">${esc(b.site||'')}</div></td><td style="white-space:pre-wrap">${esc(b.fault)}</td><td style="white-space:pre-wrap">${esc([b.cause&&'Cause: '+b.cause,b.action_taken].filter(Boolean).join('\n'))}${b.downtime_hours?'<div class="mute small">Down '+esc(b.downtime_hours)+' h</div>':''}${b.job_no?'<div class="mute small">Job '+esc(b.job_no)+'</div>':''}</td><td>${b.status==='fixed'?'<span class="pill green">Fixed'+(b.fixed_on?' '+esc(uk(String(b.fixed_on).slice(0,10))):'')+'</span>':'<span class="pill red">Open</span>'}</td><td>${canLog()?`<button class="ghost" data-bdedit="${esc(b.id)}">Edit</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<p class="mute">No breakdowns logged.</p>';
+function viewBreakdowns(){
+  const all=(D.breakdowns||[]).slice().sort((a,b)=>(a.status===b.status?0:a.status==='open'?-1:1)||String(b.reported_on).localeCompare(String(a.reported_on)));
+  const open=all.filter(b=>b.status!=='fixed').length, yr=todayIso().slice(0,4), thisYr=all.filter(b=>String(b.reported_on).slice(0,4)===yr).length;
+  const per={}; all.forEach(b=>{ const k=(b.crane_no?b.crane_no+' - ':'')+b.customer; per[k]=(per[k]||0)+1; });
+  const rep=Object.entries(per).filter(x=>x[1]>1).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  const q=nk(bdQ), shown=q?all.filter(b=>nk([b.customer,b.crane_no,b.site,b.fault,b.cause,b.action_taken,b.job_no].join(' ')).includes(q)):all;
+  $('v-breakdowns').innerHTML=`<div class="tiles"><div class="tile ${open?'red':'green'}"><b>${open}</b><span>Open breakdowns</span></div><div class="tile"><b>${thisYr}</b><span>Logged this year</span></div><div class="tile"><b>${all.length}</b><span>Logged in total</span></div></div>
+  ${rep.length?`<div class="card"><h2>Cranes that keep breaking down</h2>${rep.map(([k,n])=>`<div>${esc(k)} <b>${n}</b> times</div>`).join('')}</div>`:''}
+  <div class="card"><h2>Breakdown log ${canLog()?'<button id="bdAddAny" style="float:right">＋ Log a breakdown</button>':''}</h2><input id="bdQ" placeholder="Search customer, crane, fault…" value="${esc(bdQ)}" style="width:100%;margin:0 0 8px">${shown.length?bdTable(shown,true):'<p class="mute">Nothing logged yet. Press “Log a breakdown”.</p>'}</div>`;
+  $('v-breakdowns').querySelectorAll('[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit));
+  if($('bdAddAny')) $('bdAddAny').onclick=()=>bdModal(null,'');
+  const i=$('bdQ'); i.oninput=()=>{ bdQ=i.value; viewBreakdowns(); const n=$('bdQ'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); };
+}
+let bdQ='';
+function modalShell(inner){ const m=document.createElement('div'); m.className='regmodal'; m.innerHTML='<div class="card" style="max-width:640px;width:100%;max-height:92vh;overflow:auto">'+inner+'</div>'; document.body.appendChild(m); m.onclick=ev=>{ if(ev.target===m) m.remove(); }; return m; }
+function addCustomerModal(){
+  const m=modalShell(`<h2>Add a customer</h2><p class="mute small">For a customer who hasn't had a service or inspection yet. They'll appear on the Customers page so you can log breakdowns, give them a portal PIN and see everything in one place.</p>
+  <div class="fld"><label>Company name</label><input id="acName"></div><div class="fld"><label>Contact name</label><input id="acContact"></div><div class="fld"><label>Phone</label><input id="acPhone"></div><div class="fld"><label>Email</label><input id="acEmail" type="email"></div><div class="fld"><label>Site / address</label><input id="acSite"></div>
+  <p><button class="primary" id="acSave">Add customer</button> <button id="acX">Cancel</button></p><div class="small" id="acMsg"></div>`);
+  const q=s=>m.querySelector(s); q('#acX').onclick=()=>m.remove();
+  q('#acSave').onclick=async()=>{ const name=q('#acName').value.trim().replace(/\s+/g,' '); if(name.length<2){ q('#acMsg').innerHTML='<span class="err">Type the company name.</span>'; return; }
+    const key=nk(name); if(D.custs.some(c=>c.name_key===key)){ q('#acMsg').innerHTML='<span class="err">That customer already exists.</span>'; custSel=key; return; }
+    q('#acSave').disabled=true;
+    try{ const data={customer:name,email:q('#acEmail').value.trim(),contact:q('#acContact').value.trim(),phone:q('#acPhone').value.trim(),site:q('#acSite').value.trim()};
+      await api('/rest/v1/customers',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({name_key:key,data,updated_at:new Date().toISOString()})});
+      D.custs.push({name_key:key,data,updated_at:new Date().toISOString()}); custSel=key; m.remove(); tab='customers'; store.set('tab',tab); render(); }
+    catch(e){ q('#acMsg').innerHTML='<span class="err">Could not add: '+esc(e.message)+'</span>'; q('#acSave').disabled=false; } };
+}
+function bdModal(id,custName){
+  const ex=id?(D.breakdowns||[]).find(x=>x.id===id):null; const cust=ex?ex.customer:custName;
+  const names=[...new Set([...D.custs.map(c=>String((c.data&&c.data.customer)||c.name_key)),...D.reports.map(r=>String(r.customer||'').trim()),...D.jobs.map(j=>String(((j.data||{}).customer)||'').trim())].filter(Boolean))].sort((a,b)=>a.localeCompare(b,'en',{sensitivity:'base'}));
+  const cranes=[...new Set(D.reports.filter(r=>nk(r.customer)===nk(cust)).map(r=>String(r.crane_no||'').trim()).filter(Boolean))];
+  const v=k=>esc(ex&&ex[k]!=null?ex[k]:'');
+  const m=modalShell(`<h2>${ex?'Edit breakdown':'Log a breakdown'}</h2>
+  <div class="fld"><label>Customer</label>${cust?`<input id="bdC" value="${esc(cust)}" list="bdCl">`:`<input id="bdC" list="bdCl" placeholder="Start typing the customer">`}<datalist id="bdCl">${names.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>
+  <div class="fld"><label>Crane / equipment</label><input id="bdCr" value="${v('crane_no')}" list="bdCrl"><datalist id="bdCrl">${cranes.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>
+  <div class="fld"><label>Site</label><input id="bdSite" value="${v('site')}"></div>
+  <div class="fld"><label>Date reported</label><input id="bdDate" type="date" value="${esc(ex?String(ex.reported_on).slice(0,10):todayIso())}"></div>
+  <div class="fld"><label>Reported by (customer contact)</label><input id="bdBy" value="${v('reported_by')}"></div>
+  <div class="fld"><label>What went wrong</label><textarea id="bdFault" rows="3" style="width:100%">${v('fault')}</textarea></div>
+  <div class="fld"><label>Cause (if known)</label><textarea id="bdCause" rows="2" style="width:100%">${v('cause')}</textarea></div>
+  <div class="fld"><label>What we did / are doing</label><textarea id="bdAct" rows="3" style="width:100%">${v('action_taken')}</textarea></div>
+  <div class="fld"><label>Status</label><select id="bdSt"><option value="open"${ex&&ex.status==='fixed'?'':' selected'}>Open - not fixed yet</option><option value="fixed"${ex&&ex.status==='fixed'?' selected':''}>Fixed</option></select></div>
+  <div class="fld"><label>Date fixed</label><input id="bdFixed" type="date" value="${esc(ex&&ex.fixed_on?String(ex.fixed_on).slice(0,10):'')}"></div>
+  <div class="fld"><label>Time the crane was out of use (hours)</label><input id="bdDown" type="number" step="0.5" value="${v('downtime_hours')}"></div>
+  <div class="fld"><label>Job sheet no. (if one was raised)</label><input id="bdJob" value="${v('job_no')}"></div>
+  <p><button class="primary" id="bdSave">Save</button> <button id="bdX">Cancel</button> ${ex&&portalOK()?'<button id="bdDel" class="ghost" style="float:right;color:#c62828">Delete</button>':''}</p><div class="small" id="bdMsg"></div>`);
+  const q=s=>m.querySelector(s); q('#bdX').onclick=()=>m.remove();
+  const done=()=>{ m.remove(); render(); };
+  if(q('#bdDel')) q('#bdDel').onclick=async()=>{ if(!confirm('Delete this breakdown record?')) return; try{ await api('/rest/v1/breakdowns?id=eq.'+encodeURIComponent(id),{method:'DELETE'}); D.breakdowns=D.breakdowns.filter(x=>x.id!==id); done(); }catch(e){ q('#bdMsg').innerHTML='<span class="err">'+esc(e.message)+'</span>'; } };
+  q('#bdSt').onchange=()=>{ if(q('#bdSt').value==='fixed'&&!q('#bdFixed').value) q('#bdFixed').value=todayIso(); };
+  q('#bdSave').onclick=async()=>{
+    const customer=q('#bdC').value.trim(), fault=q('#bdFault').value.trim();
+    if(!customer||!fault){ q('#bdMsg').innerHTML='<span class="err">Please fill in the customer and what went wrong.</span>'; return; }
+    const known=D.custs.some(c=>nk((c.data&&c.data.customer)||c.name_key)===nk(customer));
+    if(!known&&!confirm('"'+customer+'" is not on your customer list yet. Add them as a new customer and log this breakdown?')) return;
+    q('#bdSave').disabled=true;
+    try{
+      if(!known){ const data={customer}; await api('/rest/v1/customers',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({name_key:nk(customer),data,updated_at:new Date().toISOString()})}); D.custs.push({name_key:nk(customer),data,updated_at:new Date().toISOString()}); }
+      const st=q('#bdSt').value, row={name_key:nk(customer),customer,crane_no:q('#bdCr').value.trim()||null,site:q('#bdSite').value.trim()||null,reported_on:q('#bdDate').value||todayIso(),reported_by:q('#bdBy').value.trim()||null,fault,cause:q('#bdCause').value.trim()||null,action_taken:q('#bdAct').value.trim()||null,status:st,fixed_on:st==='fixed'?(q('#bdFixed').value||todayIso()):null,downtime_hours:q('#bdDown').value===''?null:parseFloat(q('#bdDown').value),job_no:q('#bdJob').value.trim()||null,updated_at:new Date().toISOString()};
+      if(ex){ await api('/rest/v1/breakdowns?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify(row)}); Object.assign(ex,row); }
+      else{ row.created_by=(typeof whoName==='function'&&whoName())||(D.profile&&D.profile.name)||null; const r=await (await api('/rest/v1/breakdowns',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify(row)})).json(); D.breakdowns.unshift(Array.isArray(r)?r[0]:r); }
+      custSel=nk(customer); done();
+    }catch(e){ q('#bdMsg').innerHTML='<span class="err">Could not save: '+esc(e.message)+'</span>'; q('#bdSave').disabled=false; }
+  };
+}
+
 // ---------- customer page: everything about one customer on one screen ----------
 let custQ='', custSel='', custType='All';
 function custIndex(){
   const m=new Map();
-  const get=name=>{ const k=nk(name); if(!k) return null; if(!m.has(k)) m.set(k,{key:k,name:String(name).trim(),rec:null,reports:[],tracker:[],visits:[],jobs:[]}); return m.get(k); };
+  const get=name=>{ const k=nk(name); if(!k) return null; if(!m.has(k)) m.set(k,{key:k,name:String(name).trim(),rec:null,reports:[],tracker:[],visits:[],jobs:[],bd:[]}); return m.get(k); };
   D.custs.forEach(c=>{ const nm=(c.data&&c.data.customer)||c.name_key; const e=get(nm); if(e){ e.rec=c; e.name=String(nm).trim(); } });
   D.reports.forEach(r=>{ const e=get(r.customer); if(e) e.reports.push(r); });
   D.tracker.forEach(t=>{ const e=get(t.customer); if(e) e.tracker.push(t); });
   D.visits.forEach(v=>{ const e=get(v.customer); if(e) e.visits.push(v); });
   D.jobs.forEach(j=>{ const d=j.data||{}, e=get(d.customerName||d.customer); if(e) e.jobs.push(j); });
+  (D.breakdowns||[]).forEach(b=>{ const e=get(b.customer); if(e) e.bd.push(b); });
   return m;
 }
 function viewCustomers(){
@@ -1905,7 +1994,7 @@ function viewCustomers(){
   const flags=e=>{ const o=(dueBy[e.key]||[]).filter(x=>x.days<0).length, u=(repBy[e.key]||[]).filter(x=>x.it.status==='URGENT').length; return (o?`<span class="pill red">${o} overdue</span>`:'')+(u?`<span class="pill red">${u} urgent</span>`:''); };
   const list=shown.length?shown.map(e=>`<button class="custrow ${e.key===custSel?'on':''}" data-ck="${esc(e.key)}"><b>${esc(e.name)}</b><span class="small mute">${e.reports.length} report${e.reports.length===1?'':'s'}</span>${flags(e)}</button>`).join(''):'<span class="mute">No customers match.</span>';
   const detail=custSel?custDetail(idx.get(custSel),dueBy[custSel]||[],repBy[custSel]||[]):`<div class="card"><span class="mute">Choose a customer to see their cranes, due dates, repairs, reports and requests in one place. ${all.length} customers.</span></div>`;
-  $('v-customers').innerHTML=`<div class="custwrap"><div class="custlist card"><input type="search" id="custQ" placeholder="Search customer, crane or ID…" value="${esc(custQ)}"><div class="custrows">${list}</div></div><div class="custdetail">${detail}</div></div>`;
+  $('v-customers').innerHTML=`<div class="custwrap"><div class="custlist card">${portalOK()?'<button class="primary" id="custAdd" style="width:100%;margin-bottom:8px">＋ Add a customer</button>':''}<input type="search" id="custQ" placeholder="Search customer, crane or ID…" value="${esc(custQ)}"><div class="custrows">${list}</div></div><div class="custdetail">${detail}</div></div>`;
   $('v-customers').querySelectorAll('button[data-ct]').forEach(b=>b.onclick=()=>{ custType=b.dataset.ct; viewCustomers(); });
   $('v-customers').querySelectorAll('button[data-cdel]').forEach(b=>b.onclick=()=>deleteReport(b.dataset.cdel));
   $('v-customers').querySelectorAll('button[data-cpdf]').forEach(b=>b.onclick=async()=>{
@@ -1916,6 +2005,9 @@ function viewCustomers(){
     b.disabled=false; b.textContent=old;
   });
   $('v-customers').querySelectorAll('button[data-cjob]').forEach(b=>b.onclick=()=>{ weekStart=b.dataset.cjob?monday(b.dataset.cjob):weekStart; tab='week'; store.set('tab',tab); render(); window.scrollTo({top:0}); });
+  if($('custAdd')) $('custAdd').onclick=()=>addCustomerModal();
+  $('v-customers').querySelectorAll('button[data-bdnew]').forEach(b=>b.onclick=()=>bdModal(null,b.dataset.bdnew));
+  $('v-customers').querySelectorAll('button[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit));
   $('custQ').oninput=ev=>{ custQ=ev.target.value; viewCustomers(); const i=$('custQ'); i.focus(); i.setSelectionRange(i.value.length,i.value.length); };
   $('v-customers').querySelectorAll('button[data-ck]').forEach(b=>b.onclick=()=>{ custSel=b.dataset.ck; viewCustomers(); const d=$('v-customers').querySelector('.custdetail'); if(d&&window.innerWidth<=820) d.scrollIntoView({behavior:'smooth',block:'start'}); });
 }
@@ -1948,6 +2040,7 @@ function custDetail(e,dues,reps){
   return `<div class="card custhead"><h2>${esc(e.name)}</h2>
     <div class="small">${email?`<a href="mailto:${esc(email)}">${esc(email)}</a>`:'<span class="mute">No email on file</span>'}${admin?` · Portal PIN: ${pin?`<b>${esc(pin)}</b>`:'<span class="mute">none yet (Customer portals tab)</span>'}`:''}</div></div>
   <div class="tiles">${tile(cr.length,'Cranes / equipment')}${tile(e.reports.length,'Reports on file')}${tile(e.jobs.length,'Job sheets')}${tile(over,'Overdue',over?'red':'green')}${tile(soon,'Due in 30 days',soon?'amber':'')}${tile(urg,'Urgent repairs',urg?'red':'green')}</div>
+  <div class="card"><h2>Breakdowns &amp; call-outs <span class="mute small">${e.bd.length}</span> ${canLog()?`<button data-bdnew="${esc(e.name)}" style="float:right">＋ Log a breakdown</button>`:''}</h2>${bdTable(e.bd)}</div>
   <div class="card"><h2>Cranes &amp; equipment</h2>${cranesHtml}</div>
   <div class="card"><h2>Due dates <span class="mute small">${dues.length}</span></h2>${dueHtml}</div>
   <div class="card"><h2>Outstanding repairs <span class="mute small">${reps.length}</span></h2>${repHtml}</div>
@@ -2441,7 +2534,21 @@ function askWho(force){
     m.innerHTML=`<div class="card" style="max-width:440px"><h2>Who is signing in?</h2><p class="small mute">This is the shared staff login. Pick your name so the Control Room knows who made each change.</p>
       <div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:10px">${names.map(n=>`<button class="primary" data-w="${esc(n)}" style="font-size:18px;padding:14px 22px">${esc(n)}</button>`).join('')||'<span class="mute">No staff names are set up yet.</span>'}</div></div>`;
     document.body.appendChild(m);
-    m.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>{ store.set('whoami',{name:b.dataset.w,day:todayIso()}); m.remove(); paintWho(); try{ render(); }catch(e){} res(b.dataset.w); });
+    const card=m.querySelector('.card'), home=card.innerHTML;
+    const pick=n=>{
+      card.innerHTML=`<h2>Hello ${esc(n)}</h2><p class="small mute">Type your own 4-digit access code.</p><input id="wCode" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="off" style="font-size:28px;letter-spacing:8px;text-align:center;width:100%"><p style="margin-top:12px"><button class="primary" id="wGo" style="font-size:18px;padding:12px 22px">Sign in</button> <button id="wBack">Not me</button></p><div class="small" id="wMsg"></div>`;
+      const q=x=>card.querySelector(x); q('#wCode').focus();
+      q('#wBack').onclick=()=>{ card.innerHTML=home; wire(); };
+      const go=async()=>{ q('#wGo').disabled=true; q('#wMsg').textContent='Checking…';
+        try{ const r=await (await api('/rest/v1/rpc/staff_verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_name:n,p_code:q('#wCode').value.trim()})})).json();
+          if(r==='ok'||r==='nocode'){ store.set('whoami',{name:n,day:todayIso(),ok:r==='ok'}); m.remove(); paintWho(); if(r==='nocode') alert('You do not have an access code yet. Please ask Dave or Maxine to make you one.'); try{ render(); }catch(e){} res(n); return; }
+          q('#wMsg').innerHTML='<span class="err">'+(r==='locked'?'Too many wrong tries. Wait 15 minutes, or ask the office.':'That code is not right. Try again.')+'</span>'; }
+        catch(e){ q('#wMsg').innerHTML='<span class="err">Could not check the code: '+esc(e.message||e)+'</span>'; }
+        q('#wGo').disabled=false; q('#wCode').value=''; q('#wCode').focus(); };
+      q('#wGo').onclick=go; q('#wCode').onkeydown=ev=>{ if(ev.key==='Enter') go(); };
+    };
+    const wire=()=>card.querySelectorAll('[data-w]').forEach(b=>b.onclick=()=>pick(b.dataset.w));
+    wire();
   });
 }
 async function deleteReport(id){
@@ -2514,7 +2621,7 @@ async function viewMoney(){
   const mqi=$('mq'); if(mqi) mqi.oninput=()=>{ moneyQ=mqi.value; const p=mqi.selectionStart; viewMoney(); const n=$('mq'); if(n){ n.focus(); try{ n.setSelectionRange(p,p); }catch(e){} } };
 }
 // ---------- shell ----------
-const TABS=[['overview','Overview'],['today','Today'],['diary','Diary'],['notes','Notes'],['bookings','Bookings'],['week','Week by engineer'],['folders','Weekly folders'],['hols','Holidays'],['due','Due soon'],['repairs','Repairs'],['po','POs & quotes'],['customers','Customers'],['register','Crane checks'],['ras','Risk assessments'],['lt','Load tests'],['portals','Portals'],['chat','Chat'],['fleet','Vans'],['money','Money'],['backups','Backups']];
+const TABS=[['overview','Overview'],['today','Today'],['diary','Diary'],['notes','Notes'],['bookings','Bookings'],['week','Week by engineer'],['folders','Weekly folders'],['hols','Holidays'],['due','Due soon'],['repairs','Repairs'],['po','POs & quotes'],['customers','Customers'],['breakdowns','Breakdowns'],['register','Crane checks'],['ras','Risk assessments'],['lt','Load tests'],['portals','Portals'],['chat','Chat'],['fleet','Vans'],['money','Money'],['backups','Backups']];
 function render(){
   if(tab==='visits') tab='bookings';
   if((tab==='portals'&&!portalSee())||((tab==='backups'||tab==='money')&&!portalOK())) tab='overview';
@@ -2525,7 +2632,7 @@ function render(){
   TABS.forEach(([k])=>$('v-'+k).classList.toggle('hide',k!==tab));
   $('v-visits').classList.toggle('hide',!(tab==='bookings'&&portalOK()));
   if(tab==='bookings'&&portalOK()) viewVisits();
-  ({overview:viewOverview,today:viewToday,bookings:viewBookings,week:viewWeek,due:viewDue,repairs:viewRepairs,po:viewPo,ras:viewRas,lt:viewLt,folders:viewFolders,hols:viewHols,portals:viewPortals,chat:viewChat,fleet:viewFleet,customers:viewCustomers,register:viewRegister,diary:viewDiary,notes:viewNotes,backups:viewBackups,money:viewMoney})[tab]();
+  ({overview:viewOverview,today:viewToday,bookings:viewBookings,week:viewWeek,due:viewDue,repairs:viewRepairs,po:viewPo,ras:viewRas,lt:viewLt,folders:viewFolders,hols:viewHols,portals:viewPortals,chat:viewChat,fleet:viewFleet,customers:viewCustomers,register:viewRegister,diary:viewDiary,notes:viewNotes,backups:viewBackups,money:viewMoney,breakdowns:viewBreakdowns})[tab]();
 }
 async function refresh(){ $('refresh').disabled=true; try{ moneyData=null; await load(); render(); if(portalOK()) loadBackups().then(()=>render()); }catch(e){ if(!store.get('session')) showLogin(e.message); else $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; } finally{ $('refresh').disabled=false; } }
 function showLogin(m){ $('app').classList.add('hide'); $('login').classList.remove('hide'); $('loginErr').className='err'+(m?'':' hide'); $('loginErr').textContent=m||''; }
