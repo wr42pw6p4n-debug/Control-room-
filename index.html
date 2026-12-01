@@ -316,7 +316,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-01.3';
+const APP_BUILD='2026-12-01.4';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -879,11 +879,11 @@ function viewDue(){
     <select id="dKind"><option value="">All types</option>${[...Object.keys(KINDS),...trackKinds].map(k=>`<option ${k===dueKind?'selected':''}>${esc(k)}</option>`).join('')}</select>
     <select id="dSrc"><option value="">Reports + tracker</option><option value="reports" ${dueSrc==='reports'?'selected':''}>Reports only</option><option value="tracker" ${dueSrc==='tracker'?'selected':''}>Tracker only</option></select>
     <input id="dQ" type="search" placeholder="Search customer…" value="${esc(dueQ)}" style="min-width:170px">
-    ${portalOK()?'<button id="dChase" class="primary">✉ Chase customers</button>':''}
+    ${portalOK()?'<button id="dChase" class="primary">✉ Chase customers</button> <button id="dTAdd">＋ Add tracker item</button>':''}
     <select id="dWin">${[7,30,60,90,365].map(n=>`<option value="${n}" ${n===dueWin?'selected':''}>Next ${n} days</option>`).join('')}</select>
     <span class="mute small">${list.length} shown</span><span class="sp"></span><button id="dCsv" ${list.length?'':'disabled'}>Download CSV</button></div>
     <div class="card wrap">${list.length?`<table><tr><th>Due</th><th></th><th>Type</th><th>Customer</th><th>Crane</th><th>Engineer</th><th>Last visit</th><th></th></tr>
-    ${list.map((d,di)=>`<tr><td>${uk(d.iso)}</td><td>${pill(d.days)}</td><td>${esc(d.kind)}</td><td>${esc(d.r.customer)}<div class="mute small">${esc(d.r.site||'')}</div></td><td>${esc(d.r.crane_no||'')}${d.r.id_no?` <span class="mute small">ID ${esc(d.r.id_no)}</span>`:''}</td><td>${d.tracker?'<span class="pill grey">TRACKER</span>':esc(d.eng)}${d.tracker&&d.tracker.note?`<div class="small mute">${esc(d.tracker.note)}</div>`:''}</td><td>${uk(d.r.report_date)}</td><td style="white-space:nowrap">${d.tracker?(admin?`<input type="date" data-td="${esc(d.tracker.id)}" value="${esc(d.tracker.due_date)}" title="Done? Put the new due date in"> <button data-tx="${esc(d.tracker.id)}" title="Remove from the tracker">Remove</button>`:''):`<button data-dchg="${di}">Change date</button> <button data-dcan="${di}">Cancel</button>`}</td></tr>`).join('')}</table>`:'<span class="mute">Nothing due in this window.</span>'}</div>`;
+    ${list.map((d,di)=>`<tr><td>${uk(d.iso)}</td><td>${pill(d.days)}</td><td>${esc(d.kind)}</td><td>${esc(d.r.customer)}<div class="mute small">${esc(d.r.site||'')}</div></td><td>${esc(d.r.crane_no||'')}${d.r.id_no?` <span class="mute small">ID ${esc(d.r.id_no)}</span>`:''}</td><td>${d.tracker?'<span class="pill grey">TRACKER</span>':esc(d.eng)}${d.tracker&&d.tracker.note?`<div class="small mute">${esc(d.tracker.note)}</div>`:''}${d.tracker&&d.tracker.last_done_on?`<div class="small mute">Last done ${esc(uk(String(d.tracker.last_done_on).slice(0,10)))}${d.tracker.last_done_by?' by '+esc(d.tracker.last_done_by):''}</div>`:''}</td><td>${uk(d.r.report_date)}</td><td style="white-space:nowrap">${d.tracker?(admin?`<button class="primary" data-tdone="${esc(d.tracker.id)}" title="Record that this was done, who did it, and the next due date">✓ Done</button> <button class="ghost" data-thist="${esc(d.tracker.id)}">History</button> <button class="ghost" data-tx="${esc(d.tracker.id)}" title="Remove from the tracker">Remove</button>`:''):`<button data-dchg="${di}">Change date</button> <button data-dcan="${di}">Cancel</button>`}</td></tr>`).join('')}</table>`:'<span class="mute">Nothing due in this window.</span>'}</div>`;
   // chase drafts: one email per customer covering everything shown
   const byCust=new Map(); list.forEach(d=>{ const k=String(d.r.customer||'').trim(); if(!byCust.has(k)) byCust.set(k,[]); byCust.get(k).push(d); });
   const emailFor=name=>{ const c=D.custs.find(x=>String((x.data&&x.data.customer)||x.name_key).trim().toLowerCase()===name.toLowerCase()); return c&&c.data&&c.data.email?String(c.data.email).trim():''; };
@@ -901,12 +901,65 @@ function viewDue(){
   $('dKind').onchange=e=>{dueKind=e.target.value;viewDue();};
   dueWire(list);
   if($('dChase')) $('dChase').onclick=chaseModal;
+  if($('dTAdd')) $('dTAdd').onclick=()=>trackerModal(null);
+  $('v-due').querySelectorAll('button[data-tdone]').forEach(b=>b.onclick=()=>trackerModal(b.dataset.tdone));
+  $('v-due').querySelectorAll('button[data-thist]').forEach(b=>b.onclick=()=>trackerHistory(b.dataset.thist));
   $('dSrc').onchange=e=>{dueSrc=e.target.value;viewDue();};
   $('dQ').oninput=e=>{dueQ=e.target.value; const pos=e.target.selectionStart; viewDue(); const q=$('dQ'); q.focus(); q.setSelectionRange(pos,pos);};
   const tsave=async(path,opts)=>{ try{ await api(path,opts); await load(); render(); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; } };
   $('v-due').querySelectorAll('input[data-td]').forEach(i=>i.onchange=()=>{ if(i.value) tsave('/rest/v1/tracker_items?id=eq.'+encodeURIComponent(i.dataset.td),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({due_date:i.value,updated_at:new Date().toISOString()})}); });
   $('v-due').querySelectorAll('button[data-tx]').forEach(b=>b.onclick=()=>{ if(confirm('Remove this line from the tracker?')) tsave('/rest/v1/tracker_items?id=eq.'+encodeURIComponent(b.dataset.tx),{method:'DELETE',headers:{Prefer:'return=minimal'}}); });
   $('dWin').onchange=e=>{dueWin=+e.target.value;viewDue();};
+}
+
+// ---------- Due soon tracker: mark done (with date, who, notes, next due date), history, add a line ----------
+const addMonthsIso=(iso,n)=>{ const d=new Date(iso+'T00:00:00'); const day=d.getDate(); d.setMonth(d.getMonth()+n); if(d.getDate()!==day) d.setDate(0); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+function trackerModal(id){
+  const it=id?D.tracker.find(x=>x.id===id):null;
+  if(id&&!it) return;
+  const doers=[...new Set([...(D.staffPhones||[]).map(x=>x.name),...(D.people||[]).map(x=>x.name).filter(n=>n&&n!=='keyengineeringstaff').map(n=>n.charAt(0).toUpperCase()+n.slice(1))].filter(Boolean))];
+  const me=(typeof whoName==='function'&&whoName())||'';
+  const prevGap=it&&it.last_done_on&&it.due_date?Math.round((Date.parse(String(it.due_date).slice(0,10))-Date.parse(String(it.last_done_on).slice(0,10)))/864e5):0;
+  const cats=[...new Set(D.tracker.map(t=>t.category).filter(Boolean))].sort();
+  const m=modalShell(it?`<h2>Mark as done</h2><p><b>${esc(it.customer)}</b><br><span class="mute">${esc(it.category||'')} · was due ${esc(uk(String(it.due_date).slice(0,10)))}</span></p>
+    <div class="fld"><label>Completed on</label><input id="tdDone" type="date" value="${todayIso()}"></div>
+    <div class="fld"><label>Done by</label><input id="tdBy" list="tdByL" value="${esc(me)}" placeholder="Who did it"><datalist id="tdByL">${doers.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>
+    <div class="fld"><label>Notes (optional)</label><textarea id="tdNote" rows="2" style="width:100%"></textarea></div>
+    <div class="fld"><label>Next due date</label><input id="tdNext" type="date"><div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${[1,3,6,12].map(n=>`<button type="button" class="ghost" data-tdm="${n}">+${n} month${n>1?'s':''}</button>`).join('')}</div></div>
+    <label class="small"><input type="checkbox" id="tdNone"> No next date - take it off the tracker (the history is kept)</label>
+    <p><button class="primary" id="tdSave">Save</button> <button id="tdX">Cancel</button></p><div class="small" id="tdMsg"></div>`
+  :`<h2>Add a tracker item</h2><div class="fld"><label>Customer / equipment</label><input id="taCust"></div><div class="fld"><label>What is it (e.g. Truck Service, Lifting Tackle)</label><input id="taCat" list="taCatL"><datalist id="taCatL">${cats.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></div><div class="fld"><label>Due date</label><input id="taDue" type="date"></div><div class="fld"><label>Note (optional)</label><input id="taNote"></div><p><button class="primary" id="taSave">Add</button> <button id="tdX">Cancel</button></p><div class="small" id="tdMsg"></div>`);
+  const q=x=>m.querySelector(x); q('#tdX').onclick=()=>m.remove();
+  const nowIso=()=>new Date().toISOString();
+  if(!it){
+    q('#taSave').onclick=async()=>{ const customer=q('#taCust').value.trim(), category=q('#taCat').value.trim(), due=q('#taDue').value; if(!customer||!due){ q('#tdMsg').innerHTML='<span class="err">Please fill in the customer and the due date.</span>'; return; }
+      q('#taSave').disabled=true; try{ await api('/rest/v1/tracker_items',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({customer,category:category||'Other',due_date:due,note:q('#taNote').value.trim()||null})}); m.remove(); await load(); render(); }catch(e){ q('#tdMsg').innerHTML='<span class="err">'+esc(e.message)+'</span>'; q('#taSave').disabled=false; } };
+    return;
+  }
+  const setNext=()=>{ const base=q('#tdDone').value||todayIso(); if(prevGap>20){ q('#tdNext').value=addMonthsIso(base,Math.max(1,Math.round(prevGap/30.4))); } };
+  setNext();
+  m.querySelectorAll('[data-tdm]').forEach(b=>b.onclick=()=>{ q('#tdNext').value=addMonthsIso(q('#tdDone').value||todayIso(),+b.dataset.tdm); q('#tdNone').checked=false; });
+  q('#tdSave').onclick=async()=>{
+    const done=q('#tdDone').value, by=q('#tdBy').value.trim(), note=q('#tdNote').value.trim(), none=q('#tdNone').checked, next=q('#tdNext').value;
+    if(!done){ q('#tdMsg').innerHTML='<span class="err">Put the date it was completed.</span>'; return; }
+    if(!by){ q('#tdMsg').innerHTML='<span class="err">Say who did it.</span>'; return; }
+    if(!none&&!next){ q('#tdMsg').innerHTML='<span class="err">Choose the next due date (or tick "No next date").</span>'; return; }
+    q('#tdSave').disabled=true;
+    try{
+      await api('/rest/v1/tracker_history',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({item_id:it.id,customer:it.customer,category:it.category||null,done_on:done,done_by:by,note:note||null,prev_due:String(it.due_date).slice(0,10),next_due:none?null:next,logged_by:me||(D.profile&&D.profile.name)||null})});
+      if(none) await api('/rest/v1/tracker_items?id=eq.'+encodeURIComponent(it.id),{method:'DELETE',headers:{Prefer:'return=minimal'}});
+      else await api('/rest/v1/tracker_items?id=eq.'+encodeURIComponent(it.id),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({due_date:next,last_done_on:done,last_done_by:by,last_note:note||null,updated_at:nowIso()})});
+      m.remove(); await load(); render();
+    }catch(e){ q('#tdMsg').innerHTML='<span class="err">Could not save: '+esc(e.message)+'</span>'; q('#tdSave').disabled=false; }
+  };
+}
+async function trackerHistory(id){
+  const it=D.tracker.find(x=>x.id===id); if(!it) return;
+  const m=modalShell(`<h2>History</h2><p><b>${esc(it.customer)}</b> <span class="mute">${esc(it.category||'')}</span></p><div id="thBody" class="mute">Loading…</div><p><button id="thX">Close</button></p>`);
+  m.querySelector('#thX').onclick=()=>m.remove();
+  try{ const rows=await (await api('/rest/v1/tracker_history?select=*&item_id=eq.'+encodeURIComponent(id)+'&order=done_on.desc,created_at.desc')).json();
+    m.querySelector('#thBody').innerHTML=rows.length?`<div class="wrap"><table><tr><th>Done</th><th>By</th><th>Was due</th><th>Next due</th><th>Notes</th></tr>${rows.map(r=>`<tr><td>${esc(uk(String(r.done_on).slice(0,10)))}</td><td>${esc(r.done_by||'')}</td><td>${r.prev_due?esc(uk(String(r.prev_due).slice(0,10))):''}</td><td>${r.next_due?esc(uk(String(r.next_due).slice(0,10))):'—'}</td><td style="white-space:pre-wrap">${esc(r.note||'')}</td></tr>`).join('')}</table></div>`:'Nothing recorded yet. Press ✓ Done when it is completed and it will be logged here.'; }
+  catch(e){ m.querySelector('#thBody').innerHTML='<span class="err">'+esc(e.message)+'</span>'; }
 }
 
 function viewRepairs(){
