@@ -316,7 +316,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-01.4';
+const APP_BUILD='2026-12-02.1';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -886,14 +886,15 @@ function viewDue(){
     ${list.map((d,di)=>`<tr><td>${uk(d.iso)}</td><td>${pill(d.days)}</td><td>${esc(d.kind)}</td><td>${esc(d.r.customer)}<div class="mute small">${esc(d.r.site||'')}</div></td><td>${esc(d.r.crane_no||'')}${d.r.id_no?` <span class="mute small">ID ${esc(d.r.id_no)}</span>`:''}</td><td>${d.tracker?'<span class="pill grey">TRACKER</span>':esc(d.eng)}${d.tracker&&d.tracker.note?`<div class="small mute">${esc(d.tracker.note)}</div>`:''}${d.tracker&&d.tracker.last_done_on?`<div class="small mute">Last done ${esc(uk(String(d.tracker.last_done_on).slice(0,10)))}${d.tracker.last_done_by?' by '+esc(d.tracker.last_done_by):''}</div>`:''}</td><td>${uk(d.r.report_date)}</td><td style="white-space:nowrap">${d.tracker?(admin?`<button class="primary" data-tdone="${esc(d.tracker.id)}" title="Record that this was done, who did it, and the next due date">✓ Done</button> <button class="ghost" data-thist="${esc(d.tracker.id)}">History</button> <button class="ghost" data-tx="${esc(d.tracker.id)}" title="Remove from the tracker">Remove</button>`:''):`<button data-dchg="${di}">Change date</button> <button data-dcan="${di}">Cancel</button>`}</td></tr>`).join('')}</table>`:'<span class="mute">Nothing due in this window.</span>'}</div>`;
   // chase drafts: one email per customer covering everything shown
   const byCust=new Map(); list.forEach(d=>{ const k=String(d.r.customer||'').trim(); if(!byCust.has(k)) byCust.set(k,[]); byCust.get(k).push(d); });
-  const emailFor=name=>{ const c=D.custs.find(x=>String((x.data&&x.data.customer)||x.name_key).trim().toLowerCase()===name.toLowerCase()); return c&&c.data&&c.data.email?String(c.data.email).trim():''; };
+  const emailFor=name=>emailForCust(name);
   const draft=(name,items)=>{ const over=items.filter(d=>d.days<0), soon=items.filter(d=>d.days>=0); const line=d=>`  - ${d.kind}: ${d.r.crane_no?'crane '+d.r.crane_no:'equipment'}${d.r.id_no?' (ID '+d.r.id_no+')':''}${d.r.site?' at '+d.r.site:''}, ${d.days<0?'was due ':'due '}${uk(d.iso)}`;
     const body=`Dear ${name},\n\nOur records show the following ${over.length?'inspections / services are overdue or ':''}coming up for your equipment:\n\n${over.length?'Overdue:\n'+over.map(line).join('\n')+'\n\n':''}${soon.length?'Coming up:\n'+soon.map(line).join('\n')+'\n\n':''}Please let us know a convenient date and we will book an engineer in. You can also reply to this email or give us a call.\n\nKind regards,\nKey Engineering Chesterfield`;
     return {subject:`Key Engineering: ${over.length?'overdue ':''}inspection / service reminder`,body}; };
   const chase=[...byCust.entries()].sort((a,b)=>Math.min(...a[1].map(d=>d.days))-Math.min(...b[1].map(d=>d.days)));
   if(chase.length){
-    $('v-due').insertAdjacentHTML('beforeend',`<div class="card"><h2>Chase customers <span class="mute small">${chase.length} customer${chase.length===1?'':'s'} · drafts, nothing is sent until you press send in your email</span></h2><div class="wrap"><table><tr><th>Customer</th><th>Items</th><th>Earliest</th><th></th></tr>${chase.map(([n,it],i)=>{ const em=emailFor(n); return `<tr><td><b>${esc(n)}</b>${em?`<div class="small mute">${esc(em)}</div>`:'<div class="small mute">no email on file</div>'}</td><td class="r">${it.length}</td><td>${pill(Math.min(...it.map(d=>d.days)))}</td><td style="white-space:nowrap"><button data-cm="${i}">Email draft</button> <button data-cc="${i}">Copy text</button></td></tr>`; }).join('')}</table></div></div>`);
+    $('v-due').insertAdjacentHTML('beforeend',`<div class="card"><h2>Chase customers <span class="mute small">${chase.length} customer${chase.length===1?'':'s'} · drafts, nothing is sent until you press send in your email</span></h2><div class="wrap"><table><tr><th>Customer</th><th>Items</th><th>Earliest</th><th></th></tr>${chase.map(([n,it],i)=>{ const em=emailFor(n); return `<tr><td><b>${esc(n)}</b>${em?`<div class="small mute">${esc(em)}</div>`:'<div class="small mute">no email on file</div>'}</td><td class="r">${it.length}</td><td>${pill(Math.min(...it.map(d=>d.days)))}</td><td style="white-space:nowrap"><button data-cm="${i}">Email draft</button> <button data-cc="${i}">Copy text</button> <button class="ghost" data-ce="${i}" title="Type or change their email - it is saved for next time">✎ Email</button></td></tr>`; }).join('')}</table></div></div>`);
     $('v-due').querySelectorAll('button[data-cm]').forEach(b=>b.onclick=()=>{ const [n,it]=chase[+b.dataset.cm], d=draft(n,it); location.href='mailto:'+emailFor(n)+'?subject='+encodeURIComponent(d.subject)+'&body='+encodeURIComponent(d.body); });
+    $('v-due').querySelectorAll('button[data-ce]').forEach(b=>b.onclick=async()=>{ const [n]=chase[+b.dataset.ce]; const v=prompt('Email address for '+n+' (saved for next time):',emailFor(n)); if(v===null) return; if(v.trim()&&!isEmail(v)){ alert('That does not look like an email address.'); return; } try{ if(v.trim()) await saveChaseEmail(n,v); viewDue(); }catch(e){ alert('Could not save: '+(e.message||e)); } });
     $('v-due').querySelectorAll('button[data-cc]').forEach(b=>b.onclick=async()=>{ const [n,it]=chase[+b.dataset.cc], d=draft(n,it); await copyText(d.subject+'\n\n'+d.body); b.textContent='Copied ✓'; setTimeout(()=>{b.textContent='Copy text';},1500); });
   }
   $('dCsv').onclick=()=>csvDownload('due_'+todayIso()+'.csv',['Due','Days','Type','Customer','Site','Crane','ID','Engineer','Last visit'],list.map(d=>[uk(d.iso),d.days,d.kind,d.r.customer,d.r.site,d.r.crane_no,d.r.id_no,d.eng,uk(d.r.report_date)]));
@@ -1773,7 +1774,7 @@ async function jobSheetModal(id){
     <input id="jtTot" type="number" step="0.01" min="0" class="fld" style="width:200px;font-size:18px;font-weight:700" value="${tot&&tot.total!=null?esc(tot.total):''}" placeholder="0.00"></label>
     <label class="small" style="display:block;margin-top:6px">Note (optional)<input id="jtNote" class="fld" style="width:100%" maxlength="200" value="${esc((tot&&tot.note)||'')}" placeholder="e.g. invoiced INV-1234"></label>
     ${tot&&tot.updated_at?`<div class="small mute" style="margin-top:4px">Last saved ${esc(new Date(tot.updated_at).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}))}${tot.updated_by?' by '+esc(tot.updated_by):''}</div>`:''}</div>
-   <label class="small" style="display:block;margin-top:10px">Email to <input id="jtTo" class="fld" style="width:100%" value="${esc(d.email||'')}" placeholder="customer@example.com"></label>
+   <label class="small" style="display:block;margin-top:10px">Customer's accounts email <span class="mute">(saved for this customer - not taken from the job sheet)</span><input id="jtTo" class="fld" style="width:100%" value="${esc(((D.custs.find(x=>nk((x.data&&x.data.customer)||x.name_key)===nk(d.customer))||{}).data||{}).accountsEmail||'')}" placeholder="accounts@customer.co.uk"></label>
    <label class="small" style="display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="jtInc" checked> Include the final total in the email (when one is entered)</label>
    <p style="margin:12px 0 0;display:flex;gap:8px;flex-wrap:wrap"><button class="primary" id="jtSave">Save</button><button id="jtView">👁 View / print sheet</button><button id="jtPdf">⬇ PDF</button><button id="jtMail" class="primary">✉ Email to customer</button><button id="jtWeek">Go to its week</button><button id="jtX">Close</button></p><div class="small" id="jtMsg" style="margin-top:6px"></div></div>`;
   document.body.appendChild(m); const q=s=>m.querySelector(s), close=()=>m.remove(); m.onclick=ev=>{ if(ev.target===m) close(); }; q('#jtX').onclick=close;
@@ -1816,7 +1817,8 @@ async function jobSheetModal(id){
     const file=new File([r.blob],r.filename,{type:'application/pdf'});
     if(navigator.canShare&&navigator.canShare({files:[file]})){ q('#jtMsg').textContent='Automatic sending is not switched on yet - choose Mail from the share sheet to send the PDF.'; await navigator.share({files:[file]}); return; }
     const a=document.createElement('a'); a.href=URL.createObjectURL(r.blob); a.download=r.filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
-    q('#jtMsg').innerHTML='Automatic sending is not switched on yet. PDF saved to Downloads as <b>'+esc(r.filename)+'</b> - an email is opening, drag the PDF into it.';
+    q('#jtMsg').innerHTML='Automatic sending is not switched on yet. PDF saved to Downloads as <b>'+esc(r.filename)+'</b>. If no email opens (no mail program on this PC), use Outlook / webmail: <button type="button" class="ghost" id="jtC1">Copy address</button> <button type="button" class="ghost" id="jtC2">Copy subject</button> <button type="button" class="ghost" id="jtC3">Copy message</button> then attach the PDF.';
+    [['#jtC1',to],['#jtC2',subject],['#jtC3',body]].forEach(([sel,txt])=>{ const bb=q(sel); if(bb) bb.onclick=async()=>{ await copyText(txt); bb.textContent='Copied ✓'; }; });
     setTimeout(()=>{ location.href='mailto:'+encodeURIComponent(to).replace(/%40/g,'@').replace(/%2C/g,',')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body); },500);
   });
   q('#jtSave').onclick=async(ev)=>{
@@ -1837,6 +1839,9 @@ async function jobSheetModal(id){
         if(row.total!=null&&!isFinite(row.total)) throw new Error('That total is not a number.');
         await api('/rest/v1/js_final_totals?on_conflict=job_id',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(row)});
       }
+      // 3) remember the accounts email for this customer
+      const ae=q('#jtTo').value.trim(), cn=(q('[data-f="customer"]')?q('[data-f="customer"]').value:d.customer)||d.customer;
+      if(ae&&isEmail(ae)&&cn){ const cur=((D.custs.find(x=>nk((x.data&&x.data.customer)||x.name_key)===nk(cn))||{}).data||{}).accountsEmail; if(cur!==ae) await saveCustField(cn,'accountsEmail',ae); }
       if(typeof moneyData!=='undefined'){ moneyData=null; if(tab==='money') viewMoney(); }
       q('#jtMsg').innerHTML='<span style="color:var(--green,#3a9)">Saved.</span>'; if(!(ev&&ev.auto)) setTimeout(close,700);
     }catch(e){ q('#jtMsg').innerHTML='<span class="err">Could not save: '+esc(e.message)+'</span>'; }
@@ -2414,7 +2419,25 @@ function apprEmail(a,email){
   const body=`Hello,\n\nFollowing our recent inspection${a.site?' at '+a.site:''}, the repairs below were found and need attention:\n\n${lines}\n\nPlease let us know which you would like us to go ahead with. It only takes a minute: tap the link, choose Accept or Decline for each repair, and press Send.\n\n${apprLink(a)}\n\nMany thanks,\nKey Engineering Chesterfield`;
   return {subject,body,email};
 }
-const emailForCust = name => { const c=D.custs.find(x=>String((x.data&&x.data.customer)||x.name_key).trim().toLowerCase()===String(name).trim().toLowerCase()); return c&&c.data&&c.data.email?String(c.data.email).trim():''; };
+const emailForCust = name => { const k=String(name).trim().toLowerCase(); const c=D.custs.find(x=>String((x.data&&x.data.customer)||x.name_key).trim().toLowerCase()===k); if(c&&c.data&&c.data.email) return String(c.data.email).trim(); const t=D.tracker.find(x=>String(x.customer).trim().toLowerCase()===k&&x.contact_email); return t?String(t.contact_email).trim():''; };
+const isEmail = v => /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(String(v||'').trim());
+// remember one field (e.g. email, accountsEmail) on a customer; creates the customer if it is not on the list yet
+async function saveCustField(name,key,val){
+  const nm=String(name||'').trim().replace(/\s+/g,' '); if(!nm) return; const k=nk(nm), now=new Date().toISOString();
+  const cur=(await (await api('/rest/v1/customers?select=data&name_key=eq.'+encodeURIComponent(k))).json())[0];
+  const data=Object.assign({customer:nm},cur&&cur.data||{},{[key]:val});
+  if(cur) await api('/rest/v1/customers?name_key=eq.'+encodeURIComponent(k),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({data,updated_at:now})});
+  else await api('/rest/v1/customers',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({name_key:k,data,updated_at:now})});
+  const i=D.custs.findIndex(x=>x.name_key===k); const keep=i>=0?(D.custs[i].data||{}).customerpin:''; const row={name_key:k,data:Object.assign({},data,{customerpin:keep||''}),updated_at:now}; if(i>=0) D.custs[i]=row; else D.custs.push(row);
+}
+// chase emails: saved on the customer if they are on the customer list, otherwise on their tracker lines
+async function saveChaseEmail(name,email){
+  const k=nk(name); if(!isEmail(email)) return;
+  if(D.custs.some(x=>nk((x.data&&x.data.customer)||x.name_key)===k)){ await saveCustField(name,'email',email.trim()); return; }
+  const rows=D.tracker.filter(x=>nk(x.customer)===k);
+  if(rows.length){ await api('/rest/v1/tracker_items?customer=eq.'+encodeURIComponent(rows[0].customer),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({contact_email:email.trim()})}); rows.forEach(r=>{ r.contact_email=email.trim(); }); }
+  else await saveCustField(name,'email',email.trim());
+}
 function apprPanel(){
   const {open}=repairsList(), by={}; open.forEach(x=>{ (by[x.r.customer||'Unknown']=by[x.r.customer||'Unknown']||[]).push(x); });
   const custs=Object.keys(by).sort();
@@ -2475,14 +2498,14 @@ async function apprCreateRow(customer,site,email,items,kind){
 
 // ---------- overdue chasers: one email per customer, with a "book us in" link ----------
 function chaseModal(){
-  const items=dueList(false).filter(d=>d.days<=14&&!d.tracker&&d.r&&d.r.customer);
+  const items=dueList(true).filter(d=>d.days<=14&&d.r&&d.r.customer);   // reports AND the tracker
   const by={}; items.forEach(d=>{ (by[d.r.customer]=by[d.r.customer]||[]).push(d); });
   const names=Object.keys(by).sort((a,b)=>Math.min(...by[a].map(x=>x.days))-Math.min(...by[b].map(x=>x.days)));
   const m=document.createElement('div'); m.className='regmodal';
   m.innerHTML=`<div class="card" style="max-height:92vh;overflow:auto;max-width:720px"><h2>Chase overdue &amp; due-soon customers</h2><p class="small mute">One email per customer, listing what is due, with a link where they press "Yes, book us in" or "Not now". Their answer lands in Repairs → Customer approvals and on the Overview.</p>
   ${names.length?names.map((n,ci)=>`<div class="card" style="margin:8px 0"><b>${esc(n)}</b>
    ${by[n].map((d,i)=>`<label class="small" style="display:block;margin:4px 0"><input type="checkbox" class="chk" data-c="${ci}" data-i="${i}" checked> ${pill(d.days)} ${esc(d.kind)} · ${esc(d.r.crane_no||'')} · due ${uk(d.iso)}</label>`).join('')}
-   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><input class="che" data-c="${ci}" type="email" placeholder="customer email" value="${esc(emailForCust(n))}" style="flex:1;min-width:200px"><button class="primary chg" data-c="${ci}">Create email</button></div><div class="small mute chm" data-c="${ci}"></div></div>`).join(''):'<span class="mute">Nothing overdue or due in the next 14 days.</span>'}
+   <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><input class="che" data-c="${ci}" type="email" placeholder="type their email (saved for next time)" value="${esc(emailForCust(n))}" style="flex:1;min-width:200px"><button class="primary chg" data-c="${ci}">Create email</button></div><div class="small mute chm" data-c="${ci}"></div></div>`).join(''):'<span class="mute">Nothing overdue or due in the next 14 days.</span>'}
   <p style="margin:10px 0 0"><button id="chX">Close</button></p></div>`;
   document.body.appendChild(m); m.onclick=e=>{ if(e.target===m) m.remove(); }; m.querySelector('#chX').onclick=()=>m.remove();
   m.querySelectorAll('.chg').forEach(b=>b.onclick=async()=>{
@@ -2490,6 +2513,7 @@ function chaseModal(){
     const sel=[...m.querySelectorAll(`.chk[data-c="${ci}"]`)].filter(c=>c.checked).map(c=>by[n][+c.dataset.i]); if(!sel.length){ msg.textContent='Tick at least one.'; return; }
     const email=m.querySelector(`.che[data-c="${ci}"]`).value.trim(); b.disabled=true; msg.textContent='Saving…';
     try{
+      if(email&&email!==emailForCust(n)){ try{ await saveChaseEmail(n,email); }catch(e){} }   // remembered for next time
       const its=sel.map(d=>({key:'',crane:d.r.crane_no||'',group:d.kind,label:(d.days<0?'Overdue since ':'Due ')+uk(d.iso),note:d.r.site||'',status:'',decision:null}));
       const row=await apprCreateRow(n,sel[0].r.site||'',email,its,'service');
       const lines=sel.map(d=>`• ${d.kind}${d.r.crane_no?' – crane '+d.r.crane_no:''}${d.r.site?' ('+d.r.site+')':''} – ${d.days<0?'overdue since ':'due '}${uk(d.iso)}`).join('\n');
