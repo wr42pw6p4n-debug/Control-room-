@@ -316,7 +316,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-02.2';
+const APP_BUILD='2026-12-05.1';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -567,6 +567,7 @@ function viewToday(){
   const doneBody=d.done.length?`<table><tr><th>Date</th><th>Type</th><th>Customer</th><th>Crane</th><th>Engineer</th><th>Defects</th></tr>${d.done.map(r=>{const it=((r.data&&r.data.items)||[]).filter(Boolean),u=it.filter(i=>i.status==='URGENT').length,a=it.filter(i=>i.status==='ATTN').length;return `<tr><td>${uk(r.report_date)}</td><td>${esc(r.visit_type||'Service')}</td><td>${esc(r.customer)}</td><td>${esc(r.crane_no||'')}</td><td>${esc(d.canon(r.engineer))}</td><td>${u?`<span class="pill red">${u} urgent</span> `:''}${a?`<span class="pill amber">${a} attn</span>`:''}${u||a?'':'none'}</td></tr>`;}).join('')}</table>`:none('No services or inspections completed.');
   const progBody=d.prog.length?`<table><tr><th>Job</th><th>Customer / site</th><th>Type</th><th>Engineers</th></tr>${d.prog.map(j=>{const x=j.data;return `<tr><td>${esc(x.job||j.id)}</td><td>${esc(x.customerName||x.customer||'')}<div class="mute small">${esc(x.site||'')}</div></td><td>${esc(x.type||'')}</td><td>${esc((x.engineers||[]).map(d.canon).join(', '))}</td></tr>`;}).join('')}</table>`:none('No jobs in progress.');
   $('v-today').innerHTML=`<div class="bar"><b>${esc(dateLabel)}</b><span class="mute small">${over} overdue · ${d.due.length-over} due in 14 days · ${d.urgent.length} urgent repairs · ${d.pend.length} POs waiting · ${holSummary().offToday.length} off today</span><span class="sp"></span><button class="primary" id="tCsv">Download today's list</button><button id="tPrint">Print</button></div>`+
+    visitsCard()+
     offCard(14)+
     apprNewCard()+
     notesCard()+
@@ -578,6 +579,7 @@ function viewToday(){
     sec('Completed since '+(new Date().getDay()===1?'Friday':'yesterday'),d.done.length,doneBody)+
     sec('Bookings waiting to be issued',D.bookings.filter(b=>b.status==='booked').length,(()=>{const bk=D.bookings.filter(b=>b.status==='booked');return bk.length?`<table><tr><th>Customer / site</th><th>Job</th><th>Wanted</th><th>Priority</th></tr>${bk.map(b=>`<tr><td>${esc(b.customer)}<div class="mute small">${esc(b.site||'')}</div></td><td>${esc(b.job_type||'')}<div class="mute small">${esc(b.description)}</div></td><td>${b.wanted_date?uk(b.wanted_date):''}</td><td>${b.priority==='Urgent'?'<span class="pill red">URGENT</span>':'Normal'}</td></tr>`).join('')}</table>`:none('No bookings waiting.');})())+
     sec('Jobs in progress',d.prog.length,progBody);
+  if($('tVisits')) bindVisitButtons($('tVisits'));
   $('tPrint').onclick=()=>window.print();
   $('tCsv').onclick=()=>{
     const rows=[];
@@ -1954,11 +1956,33 @@ function viewFleet(){
 }
 
 // ---------- customer visit requests (sent from the customer portal) ----------
+// customer visit requests: put one into Bookings (waiting to be issued) and tick it off
+async function visitToBooking(id){
+  const v=D.visits.find(x=>String(x.id)===String(id)); if(!v) return;
+  const raw=String(v.message||''), fault=raw.startsWith('\u{1F6D1}');
+  const kind=/loler/i.test(raw+' '+(v.crane_no||''))?'LOLER':/inspect/i.test(raw)?'Inspection':/service/i.test(raw)?'Service':/quote/i.test(raw)?'Quote visit':fault?'Breakdown / call-out':'Other';
+  const desc=[v.crane_no?'Equipment: '+v.crane_no:'',raw.replace(/^\u{1F6D1}\s*/u,''),v.preferred_date?'Customer would like: '+v.preferred_date:'',v.contact_name?'Asked by: '+v.contact_name:''].filter(Boolean).join('\n');
+  const res=await api('/rest/v1/bookings',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({customer:v.customer,site:null,contact:v.contact_name||null,phone:v.phone||null,job_type:kind,priority:fault?'Urgent':'Normal',wanted_date:null,description:desc})});
+  const made=(await res.json())[0];
+  await api('/rest/v1/visit_requests?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({status:'handled',handled_by:(store.get('session')||{}).uid,booking_id:made&&made.id||null})});
+  return made;
+}
+function visitRowsHtml(list){
+  return list.map(x=>`<tr${String(x.message||'').startsWith('\u{1F6D1}')?' style="background:rgba(198,40,40,.22);box-shadow:inset 4px 0 0 #c62828"':''}><td>${uk(String(x.created_at).slice(0,10))} <span class="small mute">${new Date(x.created_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</span></td><td><b>${esc(x.customer)}</b><div class="small mute">${esc(x.contact_name||'')} ${x.phone?'· '+esc(x.phone):''} ${x.email?'· <a href="mailto:'+esc(x.email)+'">'+esc(x.email)+'</a>':''}</div></td><td>${esc(x.crane_no||'')}</td><td style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.message||'')}${x.preferred_date?`<div class="small mute">Preferred: ${esc(x.preferred_date)}</div>`:''}</td><td style="white-space:nowrap"><button data-vb="${esc(x.id)}" class="primary">📅 Book it in</button> <button data-vh="${esc(x.id)}">Mark handled</button></td></tr>`).join('');
+}
+function bindVisitButtons(root){
+  root.querySelectorAll('button[data-vb]').forEach(b=>b.onclick=async()=>{ b.disabled=true; b.textContent='Booking…'; try{ await visitToBooking(b.dataset.vb); await load(); render(); $('msg').innerHTML='<div class="note">Added to Bookings → Waiting to be issued. Open the Bookings tab to give it a date and issue it to an engineer.</div>'; window.scrollTo({top:0,behavior:'smooth'}); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; b.textContent='📅 Book it in'; } });
+  root.querySelectorAll('button[data-vh]').forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ await api('/rest/v1/visit_requests?id=eq.'+encodeURIComponent(b.dataset.vh),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({status:'handled',handled_by:(store.get('session')||{}).uid})}); await load(); render(); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; } });
+}
+function visitsCard(){
+  const open=(D.visits||[]).filter(x=>x.status==='new'); if(!open.length||!portalOK()) return '';
+  return `<div class="card" id="tVisits" style="border-left:5px solid var(--accent,#f2b800)"><h2>📩 Customer visit requests waiting <span class="mute small">${open.length}</span></h2><div class="wrap"><table><tr><th>Sent</th><th>Customer</th><th>Equipment</th><th>Request</th><th></th></tr>${visitRowsHtml(open)}</table></div><p class="small mute" style="margin:8px 0 0">📅 Book it in puts it in Bookings, waiting to be issued. Mark handled just ticks it off.</p></div>`;
+}
 function viewVisits(){
   const open=D.visits.filter(x=>x.status==='new'), done=D.visits.filter(x=>x.status!=='new').slice(0,30);
-  const row=x=>`<tr${String(x.message||'').startsWith('\u{1F6D1}')?' style="background:rgba(198,40,40,.22);box-shadow:inset 4px 0 0 #c62828"':''}><td>${uk(String(x.created_at).slice(0,10))} <span class="small mute">${new Date(x.created_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</span></td><td><b>${esc(x.customer)}</b><div class="small mute">${esc(x.contact_name||'')} ${x.phone?'· '+esc(x.phone):''} ${x.email?'· <a href="mailto:'+esc(x.email)+'">'+esc(x.email)+'</a>':''}</div></td><td>${esc(x.crane_no||'')}</td><td style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.message||'')}${x.preferred_date?`<div class="small mute">Preferred: ${esc(x.preferred_date)}</div>`:''}</td><td>${x.status==='new'?`<button data-vh="${esc(x.id)}" class="primary">Mark handled</button>`:'<span class="pill grey">HANDLED</span>'}</td></tr>`;
-  $('v-visits').innerHTML=`<div class="card wrap"><h2>Waiting <span class="mute small">${open.length}</span></h2>${open.length?`<table><tr><th>Sent</th><th>Customer</th><th>Crane</th><th>Request</th><th></th></tr>${open.map(row).join('')}</table>`:'<span class="mute">No customer requests waiting. They arrive here when a customer asks for a visit from the portal.</span>'}</div>${done.length?`<div class="card wrap"><h2>Handled recently</h2><table><tr><th>Sent</th><th>Customer</th><th>Crane</th><th>Request</th><th></th></tr>${done.map(row).join('')}</table></div>`:''}`;
-  $('v-visits').querySelectorAll('button[data-vh]').forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ await api('/rest/v1/visit_requests?id=eq.'+encodeURIComponent(b.dataset.vh),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({status:'handled',handled_by:(store.get('session')||{}).uid})}); await load(); render(); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; } });
+  const rowDone=x=>`<tr><td>${uk(String(x.created_at).slice(0,10))}</td><td><b>${esc(x.customer)}</b><div class="small mute">${esc(x.contact_name||'')} ${x.phone?'· '+esc(x.phone):''}</div></td><td>${esc(x.crane_no||'')}</td><td style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.message||'')}</td><td><span class="pill grey">HANDLED</span></td></tr>`;
+  $('v-visits').innerHTML=`<div class="card wrap"><h2>Customer visit requests waiting <span class="mute small">${open.length}</span></h2>${open.length?`<table><tr><th>Sent</th><th>Customer</th><th>Equipment</th><th>Request</th><th></th></tr>${visitRowsHtml(open)}</table><p class="small mute" style="margin:8px 0 0">📅 Book it in puts it in <b>Waiting to be issued</b> below. Mark handled just ticks it off without booking.</p>`:'<span class="mute">No customer requests waiting. They arrive here when a customer asks for a visit from the portal.</span>'}</div>${done.length?`<div class="card wrap"><h2>Handled recently</h2><table><tr><th>Sent</th><th>Customer</th><th>Equipment</th><th>Request</th><th></th></tr>${done.map(rowDone).join('')}</table></div>`:''}`;
+  bindVisitButtons($('v-visits'));
 }
 
 // ---------- breakdown log + adding a customer who has no service / inspection yet ----------
