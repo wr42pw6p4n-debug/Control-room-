@@ -316,7 +316,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-05.1';
+const APP_BUILD='2026-12-07.1';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -568,6 +568,7 @@ function viewToday(){
   const progBody=d.prog.length?`<table><tr><th>Job</th><th>Customer / site</th><th>Type</th><th>Engineers</th></tr>${d.prog.map(j=>{const x=j.data;return `<tr><td>${esc(x.job||j.id)}</td><td>${esc(x.customerName||x.customer||'')}<div class="mute small">${esc(x.site||'')}</div></td><td>${esc(x.type||'')}</td><td>${esc((x.engineers||[]).map(d.canon).join(', '))}</td></tr>`;}).join('')}</table>`:none('No jobs in progress.');
   $('v-today').innerHTML=`<div class="bar"><b>${esc(dateLabel)}</b><span class="mute small">${over} overdue · ${d.due.length-over} due in 14 days · ${d.urgent.length} urgent repairs · ${d.pend.length} POs waiting · ${holSummary().offToday.length} off today</span><span class="sp"></span><button class="primary" id="tCsv">Download today's list</button><button id="tPrint">Print</button></div>`+
     visitsCard()+
+    acceptedCard()+
     offCard(14)+
     apprNewCard()+
     notesCard()+
@@ -685,12 +686,12 @@ function viewBookings(){
   const cutoff=addDays(todayIso(),-7);
   const done=D.bookings.filter(b=>b.status==='done'&&(b.done_at||'').slice(0,10)>=cutoff);
   const sentTo=b=>{ const cu=String(b.customer||'').trim().toLowerCase(); const labs=((b.details&&b.details.items)||[]).map(i=>String(i.label||'')); return (D.appr||[]).find(a=>String(a.customer||'').trim().toLowerCase()===cu&&(a.items||[]).some(i=>labs.some(l=>l&&String(i.label||i.text||'').indexOf(l)>=0||String(i.key||'').indexOf(l.toLowerCase().replace(/[^a-z0-9]+/g,'_'))>=0))); };
-  const stPill=b=>{ if(b.job_type==='Repair'&&b.status==='booked'){ const a=sentTo(b); return a?(a.status==='answered'?'<span class="pill green">✉ Customer has answered</span>':'<span class="pill amber">✉ Emailed to customer - waiting for reply</span>'):'<span class="pill grey">Draft - NOT sent to customer yet</span>'; } return '<span class="pill '+(b.status==='done'||b.status==='accepted'?'green':b.status==='issued'?'amber':'grey')+'">'+esc(b.status)+'</span>'; };
+  const stPill=b=>{ if(b.job_type==='Repair'&&b.status==='booked'){ const a=sentTo(b); return a?(a.status==='answered'?'<span class="pill green">✉ Customer has answered</span>':'<span class="pill amber">✉ Emailed to customer - waiting for reply</span>'):'<span class="pill grey">Draft - NOT sent to customer yet</span>'; } return '<span class="pill '+(b.status==='done'||b.status==='accepted'?'green':b.status==='issued'?'amber':'grey')+'">'+(b.status==='accepted'?'✓ ACCEPTED'+(b.engineer_name?' by '+esc(b.engineer_name):''):b.status==='issued'?'ISSUED - not accepted yet':esc(b.status))+'</span>'; };
   const card=(b,mode)=>`<div style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:var(--card)">
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between"><b>${esc(b.customer)}</b><span>${b.priority==='Urgent'?'<span class="pill red">URGENT</span> ':''}${stPill(b)}</span></div>
     <div class="mute small">${esc([b.site,b.job_type,b.wanted_date?'wanted '+uk(b.wanted_date):''].filter(Boolean).join(' · '))}${b.repair_key?' · <b>auto-created from a report</b>':''}</div>${b.status!=='done'&&allDone(b)?'<div style="margin:4px 0"><span class="pill green">✓ All repairs on this crane are marked done</span> <span class="mute small">- you can mark this booking done or cancel it</span></div>':''}
     <div class="small" style="margin:6px 0">${esc(b.description)}</div>
-    <div class="mute small">${b.contact||b.phone?'Contact: '+esc([b.contact,b.phone].filter(Boolean).join(' · '))+' · ':''}Booked ${uk((b.created_at||'').slice(0,10))}${b.engineer_name?' · Engineer: '+esc(b.engineer_name):''}${b.accepted_at?' · Accepted '+uk(b.accepted_at.slice(0,10)):''}</div>
+    <div class="mute small">${b.contact||b.phone?'Contact: '+esc([b.contact,b.phone].filter(Boolean).join(' · '))+' · ':''}Booked ${uk((b.created_at||'').slice(0,10))}${b.engineer_name?' · Engineer: '+esc(b.engineer_name):''}${b.accepted_at?' · Accepted '+uk(b.accepted_at.slice(0,10))+' '+new Date(b.accepted_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):''}</div>
     <div class="bar" style="margin:10px 0 0;padding:8px;box-shadow:none">
     ${b.job_type==='Repair'&&mode!=='done'?`<label class="small" style="display:flex;gap:6px;align-items:center">Date <input type="date" data-wd="${esc(b.id)}" value="${esc(b.wanted_date||'')}"></label><button data-act="email" data-id="${esc(b.id)}">✉ Draft email</button>`:''}
     ${mode==='open'?`<select data-eng="${esc(b.id)}"><option value="">Choose engineer…</option>${opt(b.engineer_id,b.engineer_name)}</select><button class="primary" data-act="issue" data-id="${esc(b.id)}">Issue</button>`:''}
@@ -1973,6 +1974,13 @@ function visitRowsHtml(list){
 function bindVisitButtons(root){
   root.querySelectorAll('button[data-vb]').forEach(b=>b.onclick=async()=>{ b.disabled=true; b.textContent='Booking…'; try{ await visitToBooking(b.dataset.vb); await load(); render(); $('msg').innerHTML='<div class="note">Added to Bookings → Waiting to be issued. Open the Bookings tab to give it a date and issue it to an engineer.</div>'; window.scrollTo({top:0,behavior:'smooth'}); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; b.textContent='📅 Book it in'; } });
   root.querySelectorAll('button[data-vh]').forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ await api('/rest/v1/visit_requests?id=eq.'+encodeURIComponent(b.dataset.vh),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({status:'handled',handled_by:(store.get('session')||{}).uid})}); await load(); render(); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; } });
+}
+function acceptedCard(){
+  const cut=Date.now()-3*864e5, acc=D.bookings.filter(b=>b.status==='accepted'&&b.accepted_at&&new Date(b.accepted_at).getTime()>=cut).sort((a,b)=>String(b.accepted_at).localeCompare(String(a.accepted_at)));
+  const notYet=D.bookings.filter(b=>b.status==='issued'&&b.issued_at&&Date.now()-new Date(b.issued_at).getTime()>864e5);
+  if(!acc.length&&!notYet.length) return '';
+  const t=x=>uk(String(x).slice(0,10))+' '+new Date(x).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+  return `<div class="card" style="border-left:5px solid var(--green,#1c9c4a)"><h2>✅ Jobs accepted by engineers <span class="mute small">last 3 days · ${acc.length}</span></h2><div class="wrap">${acc.length?`<table><tr><th>Accepted</th><th>Engineer</th><th>Customer / site</th><th>Job</th></tr>${acc.map(b=>`<tr><td>${t(b.accepted_at)}</td><td><b>${esc(b.engineer_name||'')}</b></td><td>${esc(b.customer)}<div class="mute small">${esc(b.site||'')}</div></td><td>${esc(b.job_type||'')}${b.wanted_date?' · '+uk(b.wanted_date):''}<div class="mute small">${esc(String(b.description||'').slice(0,90))}</div></td></tr>`).join('')}</table>`:'<span class="mute">Nothing accepted in the last 3 days.</span>'}${notYet.length?`<p class="small" style="margin:10px 0 0"><span class="pill amber">Issued over a day ago, not accepted yet</span> ${notYet.map(b=>esc(b.customer)+' ('+esc(b.engineer_name||'?')+')').join(', ')}</p>`:''}</div></div>`;
 }
 function visitsCard(){
   const open=(D.visits||[]).filter(x=>x.status==='new'); if(!open.length||!portalOK()) return '';
