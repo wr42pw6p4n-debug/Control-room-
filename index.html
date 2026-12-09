@@ -316,7 +316,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-08.1';
+const APP_BUILD='2026-12-09.1';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -568,6 +568,7 @@ function viewToday(){
   const progBody=d.prog.length?`<table><tr><th>Job</th><th>Customer / site</th><th>Type</th><th>Engineers</th></tr>${d.prog.map(j=>{const x=j.data;return `<tr><td>${esc(x.job||j.id)}</td><td>${esc(x.customerName||x.customer||'')}<div class="mute small">${esc(x.site||'')}</div></td><td>${esc(x.type||'')}</td><td>${esc((x.engineers||[]).map(d.canon).join(', '))}</td></tr>`;}).join('')}</table>`:none('No jobs in progress.');
   $('v-today').innerHTML=`<div class="bar"><b>${esc(dateLabel)}</b><span class="mute small">${over} overdue · ${d.due.length-over} due in 14 days · ${d.urgent.length} urgent repairs · ${d.pend.length} POs waiting · ${holSummary().offToday.length} off today</span><span class="sp"></span><button class="primary" id="tCsv">Download today's list</button><button id="tPrint">Print</button></div>`+
     visitsCard()+
+    openBreakdownsCard()+
     acceptedCard()+
     offCard(14)+
     apprNewCard()+
@@ -581,6 +582,7 @@ function viewToday(){
     sec('Bookings waiting to be issued',D.bookings.filter(b=>b.status==='booked').length,(()=>{const bk=D.bookings.filter(b=>b.status==='booked');return bk.length?`<table><tr><th>Customer / site</th><th>Job</th><th>Wanted</th><th>Priority</th></tr>${bk.map(b=>`<tr><td>${esc(b.customer)}<div class="mute small">${esc(b.site||'')}</div></td><td>${esc(b.job_type||'')}<div class="mute small">${esc(b.description)}</div></td><td>${b.wanted_date?uk(b.wanted_date):''}</td><td>${b.priority==='Urgent'?'<span class="pill red">URGENT</span>':'Normal'}</td></tr>`).join('')}</table>`:none('No bookings waiting.');})())+
     sec('Jobs in progress',d.prog.length,progBody);
   if($('tVisits')) bindVisitButtons($('tVisits'));
+  if($('tBd')){ bindBdClose($('tBd')); $('tBd').querySelectorAll('[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit)); }
   $('tPrint').onclick=()=>window.print();
   $('tCsv').onclick=()=>{
     const rows=[];
@@ -1971,7 +1973,14 @@ async function visitToBooking(id){
 function visitRowsHtml(list){
   return list.map(x=>`<tr${String(x.message||'').startsWith('\u{1F6D1}')?' style="background:rgba(198,40,40,.22);box-shadow:inset 4px 0 0 #c62828"':''}><td>${uk(String(x.created_at).slice(0,10))} <span class="small mute">${new Date(x.created_at).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}</span></td><td><b>${esc(x.customer)}</b><div class="small mute">${esc(x.contact_name||'')} ${x.phone?'· '+esc(x.phone):''} ${x.email?'· <a href="mailto:'+esc(x.email)+'">'+esc(x.email)+'</a>':''}</div></td><td>${esc(x.crane_no||'')}</td><td style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.message||'')}${x.preferred_date?`<div class="small mute">Preferred: ${esc(x.preferred_date)}</div>`:''}</td><td style="white-space:nowrap"><button data-vb="${esc(x.id)}" class="primary">📅 Book it in</button> <button data-vh="${esc(x.id)}">Mark handled</button></td></tr>`).join('');
 }
+function visitHandledPill(x){
+  if(x.breakdown_id){ const b=(D.breakdowns||[]).find(y=>y.id===x.breakdown_id); if(b) return b.status==='fixed'?'<span class="pill green">Breakdown FIXED'+(b.fixed_on?' '+esc(uk(String(b.fixed_on).slice(0,10))):'')+'</span>':'<span class="pill red">Breakdown OPEN</span> <button data-bdclose="'+esc(b.id)+'">✔ Close off</button>'; return '<span class="pill amber">In Breakdowns</span>'; }
+  const bk=x.booking_id&&(D.bookings||[]).find(y=>y.id===x.booking_id);
+  if(bk) return '<span class="pill '+(bk.status==='done'?'green':'amber')+'">Booking: '+esc(bk.status)+'</span>';
+  return '<span class="pill grey">HANDLED</span>';
+}
 function bindVisitButtons(root){
+  bindBdClose(root);
   root.querySelectorAll('button[data-vb]').forEach(b=>b.onclick=async()=>{ b.disabled=true; b.textContent='Booking…'; try{ await visitToBooking(b.dataset.vb); await load(); render(); $('msg').innerHTML='<div class="note">Added to Bookings → Waiting to be issued. Open the Bookings tab to give it a date and issue it to an engineer.</div>'; window.scrollTo({top:0,behavior:'smooth'}); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; b.textContent='📅 Book it in'; } });
   root.querySelectorAll('button[data-vh]').forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ await api('/rest/v1/visit_requests?id=eq.'+encodeURIComponent(b.dataset.vh),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({status:'handled',handled_by:(store.get('session')||{}).uid})}); await load(); render(); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; } });
 }
@@ -1982,19 +1991,31 @@ function acceptedCard(){
   const t=x=>uk(String(x).slice(0,10))+' '+new Date(x).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
   return `<div class="card" style="border-left:5px solid var(--green,#1c9c4a)"><h2>✅ Jobs accepted by engineers <span class="mute small">last 3 days · ${acc.length}</span></h2><div class="wrap">${acc.length?`<table><tr><th>Accepted</th><th>Engineer</th><th>Customer / site</th><th>Job</th></tr>${acc.map(b=>`<tr><td>${t(b.accepted_at)}</td><td><b>${esc(b.engineer_name||'')}</b></td><td>${esc(b.customer)}<div class="mute small">${esc(b.site||'')}</div></td><td>${esc(b.job_type||'')}${b.wanted_date?' · '+uk(b.wanted_date):''}<div class="mute small">${esc(String(b.description||'').slice(0,90))}</div></td></tr>`).join('')}</table>`:'<span class="mute">Nothing accepted in the last 3 days.</span>'}${notYet.length?`<p class="small" style="margin:10px 0 0"><span class="pill amber">Issued over a day ago, not accepted yet</span> ${notYet.map(b=>esc(b.customer)+' ('+esc(b.engineer_name||'?')+')').join(', ')}</p>`:''}</div></div>`;
 }
+function openBreakdownsCard(){
+  const open=(D.breakdowns||[]).filter(b=>b.status!=='fixed'); if(!open.length) return '';
+  return `<div class="card" id="tBd" style="border-left:5px solid #c62828"><h2>🛑 Open breakdowns &amp; faults <span class="mute small">${open.length}</span></h2><div class="wrap"><table><tr><th>Reported</th><th>Customer</th><th>Equipment</th><th>Fault</th><th></th></tr>${open.map(b=>`<tr><td>${uk(String(b.reported_on).slice(0,10))}${b.created_by==='QR scan'?'<div class="small mute">QR scan</div>':''}</td><td><b>${esc(b.customer)}</b><div class="small mute">${esc(b.site||'')}</div></td><td>${esc(b.crane_no||'')}</td><td style="white-space:pre-wrap">${esc(b.fault)}</td><td style="white-space:nowrap">${canLog()?`<button class="primary" data-bdclose="${esc(b.id)}">✔ Close off</button> <button class="ghost" data-bdedit="${esc(b.id)}">Edit</button>`:''}</td></tr>`).join('')}</table></div></div>`;
+}
 function visitsCard(){
   const open=(D.visits||[]).filter(x=>x.status==='new'); if(!open.length||!portalOK()) return '';
   return `<div class="card" id="tVisits" style="border-left:5px solid var(--accent,#f2b800)"><h2>📩 Customer visit requests waiting <span class="mute small">${open.length}</span></h2><div class="wrap"><table><tr><th>Sent</th><th>Customer</th><th>Equipment</th><th>Request</th><th></th></tr>${visitRowsHtml(open)}</table></div><p class="small mute" style="margin:8px 0 0">📅 Book it in puts it in Bookings, waiting to be issued. Mark handled just ticks it off.</p></div>`;
 }
 function viewVisits(){
   const open=D.visits.filter(x=>x.status==='new'), done=D.visits.filter(x=>x.status!=='new').slice(0,30);
-  const rowDone=x=>`<tr><td>${uk(String(x.created_at).slice(0,10))}</td><td><b>${esc(x.customer)}</b><div class="small mute">${esc(x.contact_name||'')} ${x.phone?'· '+esc(x.phone):''}</div></td><td>${esc(x.crane_no||'')}</td><td style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.message||'')}</td><td><span class="pill grey">HANDLED</span></td></tr>`;
+  const rowDone=x=>`<tr><td>${uk(String(x.created_at).slice(0,10))}</td><td><b>${esc(x.customer)}</b><div class="small mute">${esc(x.contact_name||'')} ${x.phone?'· '+esc(x.phone):''}</div></td><td>${esc(x.crane_no||'')}</td><td style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(x.message||'')}</td><td>${visitHandledPill(x)}</td></tr>`;
   $('v-visits').innerHTML=`<div class="card wrap"><h2>Customer visit requests waiting <span class="mute small">${open.length}</span></h2>${open.length?`<table><tr><th>Sent</th><th>Customer</th><th>Equipment</th><th>Request</th><th></th></tr>${visitRowsHtml(open)}</table><p class="small mute" style="margin:8px 0 0">📅 Book it in puts it in <b>Waiting to be issued</b> below. Mark handled just ticks it off without booking.</p>`:'<span class="mute">No customer requests waiting. They arrive here when a customer asks for a visit from the portal.</span>'}</div>${done.length?`<div class="card wrap"><h2>Handled recently</h2><table><tr><th>Sent</th><th>Customer</th><th>Equipment</th><th>Request</th><th></th></tr>${done.map(rowDone).join('')}</table></div>`:''}`;
   bindVisitButtons($('v-visits'));
 }
 
 // ---------- breakdown log + adding a customer who has no service / inspection yet ----------
-const bdTable=(l,sc)=>l.length?`<div class="wrap"><table><thead><tr><th>Date</th>${sc?'<th>Customer</th>':''}<th>Equipment</th><th>Fault</th><th>Action / cause</th><th>Status</th><th></th></tr></thead><tbody>${l.map(b=>`<tr><td>${esc(uk(String(b.reported_on).slice(0,10)))}</td>${sc?'<td><b>'+esc(b.customer)+'</b></td>':''}<td>${esc(b.crane_no||'')}<div class="mute small">${esc(b.site||'')}</div></td><td style="white-space:pre-wrap">${esc(b.fault)}</td><td style="white-space:pre-wrap">${esc([b.cause&&'Cause: '+b.cause,b.action_taken].filter(Boolean).join('\n'))}${b.downtime_hours?'<div class="mute small">Down '+esc(b.downtime_hours)+' h</div>':''}${b.job_no?'<div class="mute small">Job '+esc(b.job_no)+'</div>':''}</td><td>${b.status==='fixed'?'<span class="pill green">Fixed'+(b.fixed_on?' '+esc(uk(String(b.fixed_on).slice(0,10))):'')+'</span>':'<span class="pill red">Open</span>'}</td><td>${canLog()?`<button class="ghost" data-bdedit="${esc(b.id)}">Edit</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<p class="mute">No breakdowns logged.</p>';
+const bdTable=(l,sc)=>l.length?`<div class="wrap"><table><thead><tr><th>Date</th>${sc?'<th>Customer</th>':''}<th>Equipment</th><th>Fault</th><th>Action / cause</th><th>Status</th><th></th></tr></thead><tbody>${l.map(b=>`<tr><td>${esc(uk(String(b.reported_on).slice(0,10)))}</td>${sc?'<td><b>'+esc(b.customer)+'</b></td>':''}<td>${esc(b.crane_no||'')}<div class="mute small">${esc(b.site||'')}</div></td><td style="white-space:pre-wrap">${esc(b.fault)}</td><td style="white-space:pre-wrap">${esc([b.cause&&'Cause: '+b.cause,b.action_taken].filter(Boolean).join('\n'))}${b.downtime_hours?'<div class="mute small">Down '+esc(b.downtime_hours)+' h</div>':''}${b.job_no?'<div class="mute small">Job '+esc(b.job_no)+'</div>':''}</td><td>${b.status==='fixed'?'<span class="pill green">Fixed'+(b.fixed_on?' '+esc(uk(String(b.fixed_on).slice(0,10))):'')+'</span>':'<span class="pill red">Open</span>'}${b.show_customer?'<div class="small mute">👁 on portal</div>':''}</td><td style="white-space:nowrap">${canLog()?`${b.status!=='fixed'?`<button class="primary" data-bdclose="${esc(b.id)}">✔ Close off</button> `:''}<button class="ghost" data-bdedit="${esc(b.id)}">Edit</button>`:''}</td></tr>`).join('')}</tbody></table></div>`:'<p class="mute">No breakdowns logged.</p>';
+// close a breakdown quickly (fixed today) - asks what was done so the customer sees it on the portal
+async function closeBreakdown(id){
+  const b=(D.breakdowns||[]).find(x=>x.id===id); if(!b) return;
+  const act=prompt('Close off: '+b.customer+' - '+(b.crane_no||'')+'\nFault: '+b.fault+'\n\nWhat was done to fix it? (optional, the customer can see this if the breakdown is shared on their portal)',b.action_taken||''); if(act===null) return;
+  const row={status:'fixed',fixed_on:todayIso(),action_taken:act.trim()||b.action_taken||null,updated_at:new Date().toISOString()};
+  await api('/rest/v1/breakdowns?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify(row)}); Object.assign(b,row);
+}
+function bindBdClose(root){ root.querySelectorAll('[data-bdclose]').forEach(x=>x.onclick=async()=>{ x.disabled=true; try{ await closeBreakdown(x.dataset.bdclose); render(); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; x.disabled=false; } }); }
 function viewBreakdowns(){
   const all=(D.breakdowns||[]).slice().sort((a,b)=>(a.status===b.status?0:a.status==='open'?-1:1)||String(b.reported_on).localeCompare(String(a.reported_on)));
   const open=all.filter(b=>b.status!=='fixed').length, yr=todayIso().slice(0,4), thisYr=all.filter(b=>String(b.reported_on).slice(0,4)===yr).length;
@@ -2004,7 +2025,7 @@ function viewBreakdowns(){
   $('v-breakdowns').innerHTML=`<div class="tiles"><div class="tile ${open?'red':'green'}"><b>${open}</b><span>Open breakdowns</span></div><div class="tile"><b>${thisYr}</b><span>Logged this year</span></div><div class="tile"><b>${all.length}</b><span>Logged in total</span></div></div>
   ${rep.length?`<div class="card"><h2>Cranes that keep breaking down</h2>${rep.map(([k,n])=>`<div>${esc(k)} <b>${n}</b> times</div>`).join('')}</div>`:''}
   <div class="card"><h2>Breakdown log ${canLog()?'<button id="bdAddAny" style="float:right">＋ Log a breakdown</button>':''}</h2><input id="bdQ" placeholder="Search customer, crane, fault…" value="${esc(bdQ)}" style="width:100%;margin:0 0 8px">${shown.length?bdTable(shown,true):'<p class="mute">Nothing logged yet. Press “Log a breakdown”.</p>'}</div>`;
-  $('v-breakdowns').querySelectorAll('[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit));
+  $('v-breakdowns').querySelectorAll('[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit)); bindBdClose($('v-breakdowns'));
   if($('bdAddAny')) $('bdAddAny').onclick=()=>bdModal(null,'');
   const i=$('bdQ'); i.oninput=()=>{ bdQ=i.value; viewBreakdowns(); const n=$('bdQ'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); };
 }
@@ -2041,6 +2062,7 @@ function bdModal(id,custName){
   <div class="fld"><label>Date fixed</label><input id="bdFixed" type="date" value="${esc(ex&&ex.fixed_on?String(ex.fixed_on).slice(0,10):'')}"></div>
   <div class="fld"><label>Time the crane was out of use (hours)</label><input id="bdDown" type="number" step="0.5" value="${v('downtime_hours')}"></div>
   <div class="fld"><label>Job sheet no. (if one was raised)</label><input id="bdJob" value="${v('job_no')}"></div>
+  ${portalOK()?`<label class="small" style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="bdShow" ${ex&&ex.show_customer?'checked':''}> Show this on the customer's portal</label>`:''}
   <p><button class="primary" id="bdSave">Save</button> <button id="bdX">Cancel</button> ${ex&&portalOK()?'<button id="bdDel" class="ghost" style="float:right;color:#c62828">Delete</button>':''}</p><div class="small" id="bdMsg"></div>`);
   const q=s=>m.querySelector(s); q('#bdX').onclick=()=>m.remove();
   const done=()=>{ m.remove(); render(); };
@@ -2054,7 +2076,7 @@ function bdModal(id,custName){
     q('#bdSave').disabled=true;
     try{
       if(!known){ const data={customer}; await api('/rest/v1/customers',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({name_key:nk(customer),data,updated_at:new Date().toISOString()})}); D.custs.push({name_key:nk(customer),data,updated_at:new Date().toISOString()}); }
-      const st=q('#bdSt').value, row={name_key:nk(customer),customer,crane_no:q('#bdCr').value.trim()||null,site:q('#bdSite').value.trim()||null,reported_on:q('#bdDate').value||todayIso(),reported_by:q('#bdBy').value.trim()||null,fault,cause:q('#bdCause').value.trim()||null,action_taken:q('#bdAct').value.trim()||null,status:st,fixed_on:st==='fixed'?(q('#bdFixed').value||todayIso()):null,downtime_hours:q('#bdDown').value===''?null:parseFloat(q('#bdDown').value),job_no:q('#bdJob').value.trim()||null,updated_at:new Date().toISOString()};
+      const st=q('#bdSt').value, row={show_customer:q('#bdShow')?q('#bdShow').checked:!!(ex&&ex.show_customer),name_key:nk(customer),customer,crane_no:q('#bdCr').value.trim()||null,site:q('#bdSite').value.trim()||null,reported_on:q('#bdDate').value||todayIso(),reported_by:q('#bdBy').value.trim()||null,fault,cause:q('#bdCause').value.trim()||null,action_taken:q('#bdAct').value.trim()||null,status:st,fixed_on:st==='fixed'?(q('#bdFixed').value||todayIso()):null,downtime_hours:q('#bdDown').value===''?null:parseFloat(q('#bdDown').value),job_no:q('#bdJob').value.trim()||null,updated_at:new Date().toISOString()};
       if(ex){ await api('/rest/v1/breakdowns?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify(row)}); Object.assign(ex,row); }
       else{ row.created_by=(typeof whoName==='function'&&whoName())||(D.profile&&D.profile.name)||null; const r=await (await api('/rest/v1/breakdowns',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify(row)})).json(); D.breakdowns.unshift(Array.isArray(r)?r[0]:r); }
       custSel=nk(customer); done();
@@ -2098,7 +2120,7 @@ function viewCustomers(){
   $('v-customers').querySelectorAll('button[data-cjob]').forEach(b=>b.onclick=()=>{ weekStart=b.dataset.cjob?monday(b.dataset.cjob):weekStart; tab='week'; store.set('tab',tab); render(); window.scrollTo({top:0}); });
   if($('custAdd')) $('custAdd').onclick=()=>addCustomerModal();
   $('v-customers').querySelectorAll('button[data-bdnew]').forEach(b=>b.onclick=()=>bdModal(null,b.dataset.bdnew));
-  $('v-customers').querySelectorAll('button[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit));
+  $('v-customers').querySelectorAll('button[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit)); bindBdClose($('v-customers'));
   $('custQ').oninput=ev=>{ custQ=ev.target.value; viewCustomers(); const i=$('custQ'); i.focus(); i.setSelectionRange(i.value.length,i.value.length); };
   $('v-customers').querySelectorAll('button[data-ck]').forEach(b=>b.onclick=()=>{ custSel=b.dataset.ck; viewCustomers(); const d=$('v-customers').querySelector('.custdetail'); if(d&&window.innerWidth<=820) d.scrollIntoView({behavior:'smooth',block:'start'}); });
 }
