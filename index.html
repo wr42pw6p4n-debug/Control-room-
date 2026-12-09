@@ -316,7 +316,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-09.1';
+const APP_BUILD='2026-12-09.2';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -609,7 +609,7 @@ async function notifyEngineer(id){
 function repairEmail(b,link){
   const d=b.details||{}, items=d.items||[];
   const list=items.length?items.map(i=>'- '+(i.group?i.group+' / ':'')+i.label+(i.status==='URGENT'?' (urgent)':'')+(i.note?': '+i.note:'')).join('\n'):(b.description||'');
-  const crane=[d.crane?('equipment '+d.crane):'your equipment', d.idno&&d.idno!==d.crane?('(ID '+d.idno+')'):''].filter(Boolean).join(' ');
+  const crane=[d.crane?((d.equipType&&d.equipType!=='equipment'?d.equipType:'equipment')+' '+d.crane):'your equipment', d.idno&&d.idno!==d.crane?('(ID '+d.idno+')'):''].filter(Boolean).join(' ');
   const when=d.reportDate?(' on '+uk(d.reportDate)):'';
   const subject='Repairs required - '+(d.crane?(d.crane+' - '):'')+(b.site||b.customer);
   const body='Dear '+(b.contact||'Sir / Madam')+',\n\nFollowing our recent '+String(d.visitType||'visit').toLowerCase()+when+(b.site?(' at '+b.site):'')+', our engineer found that the following repairs are required on '+crane+':\n\n'+list+'\n\nWe would like to book these in at a date to suit you. '+(link?'To save you time you can accept or decline each repair online. It takes a minute, no login needed:\n\n'+link+'\n\nOr, if you prefer, simply reply with a suitable date and any site access requirements and we will confirm an engineer.':'Please let us know a suitable date and any site access requirements and we will confirm an engineer.')+'\n\nYou can reply to this email or call us on 01246 413524.\n\nKind regards,\nKey Engineering (Chesterfield) Ltd\nTel: 01246 413524';
@@ -974,9 +974,10 @@ function viewRepairs(){
   const eqk=x=>[x.r.customer,x.r.crane_no,x.r.id_no].map(v=>String(v||'').trim().toLowerCase()).join('|');
   const groups=new Map(); open.forEach(x=>{ const k=eqk(x); if(!groups.has(k)) groups.set(k,[]); groups.get(k).push(x); });
   const bookingFor=k=>D.bookings.find(b=>b.job_type==='Repair'&&b.repair_equip===k&&['booked','issued','accepted'].includes(b.status));
+  const eqLabel=r=>({SCISSOR:'Scissor lift',MEWP:'MEWP / boom lift',JIB:'Jib / chain hoist',BLOCK:'Rope block',FORKLIFT:'Forklift',LIFTING_EQUIPMENT:'Lifting equipment',CRANE:'Crane'})[String(r&&r.data&&r.data.loler&&r.data.loler.equipmentType||'').toUpperCase()]||'';
   const grpHead=(k,xs)=>{ const f=xs[0], bk=bookingFor(k), urg=xs.some(x=>x.it.status==='URGENT');
     const st=bk?(bk.status==='booked'?'<span class="pill grey">📅 Draft in Bookings - not sent to customer yet</span>':bk.status==='issued'?'<span class="pill amber">Issued to '+esc(bk.engineer_name||'engineer')+'</span>':'<span class="pill green">Accepted by '+esc(bk.engineer_name||'engineer')+'</span>'):(D.poAdmin?'<button class="primary" data-bookeq="'+esc(k)+'">Add to Bookings (draft)</button>':'');
-    return `<tr style="background:var(--bg)"><td colspan="7"><b>${esc(f.r.customer)}</b> · ${esc(f.r.crane_no||f.r.id_no||'?')}${f.r.crane_no&&f.r.id_no?' (ID '+esc(f.r.id_no)+')':''} · ${xs.length} item${xs.length>1?'s':''}${urg?' <span class="pill red">URGENT</span>':''} &nbsp; ${st}</td></tr>`; };
+    return `<tr style="background:var(--bg)"><td colspan="7"><b>${esc(f.r.customer)}</b> · ${eqLabel(f.r)?'<span class="pill grey">'+esc(eqLabel(f.r))+'</span> ':''}${esc(f.r.crane_no||f.r.id_no||'?')}${f.r.crane_no&&f.r.id_no?' (ID '+esc(f.r.id_no)+')':''} · ${xs.length} item${xs.length>1?'s':''}${urg?' <span class="pill red">URGENT</span>':''} &nbsp; ${st}</td></tr>`; };
   const row=x=>`<tr><td>${x.it.status==='URGENT'?'<span class="pill red">URGENT</span>':'<span class="pill amber">REQ ATTN</span>'}</td><td>${esc(x.r.customer)}<div class="mute small">${esc(x.r.site||'')}</div></td><td>${esc(x.r.crane_no||'')}</td><td>${esc(x.it.group)} – ${esc(x.it.label)}${x.it.note?`<div class="small mute">${esc(x.it.note)}</div>`:''}${apprTag(x)}</td><td>${esc(x.eng)}</td><td>${uk(x.r.report_date)}</td><td style="white-space:nowrap">${x.comp?'<span class="mute small">Done '+uk(x.comp.done_date)+(x.comp.note?' - '+esc(x.comp.note):'')+'</span><br><button data-reopen="'+esc(x.key)+'">Reopen</button>':'<button class="primary" data-done="'+esc(x.key)+'">Mark done</button>'}</td></tr>`;
   const grouped=[...groups.entries()].sort((a,b)=>(b[1].some(x=>x.it.status==='URGENT')-a[1].some(x=>x.it.status==='URGENT'))||String(a[1][0].r.customer).localeCompare(String(b[1][0].r.customer))).map(([k,xs])=>grpHead(k,xs)+xs.map(row).join('')).join('');
   $('v-repairs').innerHTML=`<div class="bar"><span class="mute small">Repairs to book in with customers</span><span class="sp"></span><button id="rCsv" ${open.length?'':'disabled'}>Download CSV</button><button id="rPrint">Print</button>${D.poAdmin?'<button id="rBook">Create bookings for outstanding repairs</button>':''}</div><div class="card"><h2>Repairs required <span class="mute small">${open.length} to book in</span></h2><div class="wrap">${open.length?`<table><tr><th></th><th>Customer</th><th>Equipment</th><th>Item</th><th>Engineer</th><th>Reported</th><th></th></tr>${grouped}</table>`:'<span class="mute">No outstanding repairs.</span>'}</div></div>
