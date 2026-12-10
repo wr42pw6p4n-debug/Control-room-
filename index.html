@@ -253,6 +253,7 @@ tr.hsoon td{background:var(--ambbg)}
     <section id="v-notes" class="hide"></section>
     <section id="v-breakdowns" class="hide"></section>
     <section id="v-money" class="hide"></section>
+    <section id="v-insights" class="hide"></section>
     <section id="v-backups" class="hide"></section>
   <p id="buildTag" class="small mute" style="text-align:center;margin:24px 0 8px"></p>
 </main>
@@ -316,7 +317,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-09.2';
+const APP_BUILD='2026-12-10.2';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -366,7 +367,9 @@ async function load(){
   D.pos = pos; D.bookings = bks; D.people = people; D.phones = {}; phones.forEach(x=>D.phones[x.user_id]=x.phone); D.mats = {}; mats.forEach(m=>D.mats[m.job_id]=num(m.amount)); D.loaded = new Date();
   D.breakdowns = await getAll('breakdowns','select=*&order=reported_on.desc,created_at.desc').catch(()=>[]);
   D.poAdmin = await api('/rest/v1/rpc/po_is_admin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.json()).then(v=>v===true).catch(()=>false);
+  { const qd=(rateRows||[]).find(x=>x.key==='quote_defaults'); D.qdef=qd?qd.data:null; }
   D.quotes = await getAll('quote_requests','select=id,created_at,requested_by,engineer_name,customer,site,contact_name,contact_phone,contact_email,work_type,equipment,description,urgency,needed_by,status,quote_ref,office_note,status_updated_at&order=created_at.desc').catch(()=>[]);
+  await loadQuoteDocs();
   D.lts = await getAll('load_certs','select=id,cert_no,test_type,customer,site,location,equip,engineer,test_date,result,swl,created_at,data&order=created_at.desc').catch(()=>[]);
   D.ras = await getAll('risk_assessments','select=id,ref,job_no,site,assessed_by,created_at,updated_at&order=updated_at.desc').catch(()=>[]);
   if(problems.length) $('msg').innerHTML = '<div class="err">'+problems.map(esc).join('<br>')+'</div>';
@@ -1100,15 +1103,17 @@ function viewQuotes(target){
     ${q.quote_ref?'<div class="small"><b>Quote ref:</b> '+esc(q.quote_ref)+'</div>':''}${q.office_note?'<div class="small"><b>Note:</b> '+esc(q.office_note)+'</div>':''}
     <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <button data-qp="${esc(q.id)}">📷 Photos</button>
-      ${admin?`<select data-qs="${esc(q.id)}">${QUOTE_STATUS.map(([k,l])=>`<option value="${k}"${q.status===k?' selected':''}>${l}</option>`).join('')}</select><button data-qn="${esc(q.id)}">Quote ref / note</button>`:''}
+      ${admin?`<select data-qs="${esc(q.id)}">${QUOTE_STATUS.map(([k,l])=>`<option value="${k}"${q.status===k?' selected':''}>${l}</option>`).join('')}</select><button data-qn="${esc(q.id)}">Quote ref / note</button><button class="primary" data-qmk="${esc(q.id)}">${(D.quoteDocs||[]).some(x=>x.request_id===q.id)?'📝 Open quote '+esc(((D.quoteDocs||[]).find(x=>x.request_id===q.id)||{}).ref):'📝 Make quote'}</button>`:''}
     </div><div data-qph="${esc(q.id)}" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"></div></div></div>`;
-  T.innerHTML=`<div class="bar"><span class="mute small">Quote requests from engineers</span><span class="sp"></span>
+  T.innerHTML=`<div class="bar"><span class="mute small">Quote requests from engineers</span><span class="sp"></span>${admin?'<button class="primary" data-qnew="1">➕ New quote</button>':''}
     <button data-qf="open"${quoteFilter==='open'?' class="primary"':''}>Open</button><button data-qf="all"${quoteFilter==='all'?' class="primary"':''}>All</button></div>
     ${list.length?list.map(card).join(''):'<div class="card"><div class="wrap" style="padding:14px"><span class="mute">Nothing here.</span></div></div>'}
+    ${admin?qSavedCard():''}
     ${admin?'':'<div class="note">This login can view requests but not update them.</div>'}`;
   const fail=e=>{ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; };
   const rpc=(fn,body)=>api('/rest/v1/rpc/'+fn,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  T.querySelectorAll('button[data-qf]').forEach(b=>b.onclick=()=>{ quoteFilter=b.dataset.qf; viewQuotes(); });
+  bindQuoteSheet(T);
+  T.querySelectorAll('button[data-qf]').forEach(b=>b.onclick=()=>{ quoteFilter=b.dataset.qf; viewQuotes(target); });
   T.querySelectorAll('select[data-qs]').forEach(sel=>sel.onchange=async()=>{ try{ await rpc('set_quote_status',{request_id:sel.dataset.qs,new_status:sel.value}); notifyReq('quote',sel.dataset.qs); await refresh(); }catch(e){ fail(e); } });
   T.querySelectorAll('button[data-qn]').forEach(b=>b.onclick=async()=>{
     const q=all.find(x=>x.id===b.dataset.qn); if(!q) return;
@@ -1125,6 +1130,274 @@ function viewQuotes(target){
       box.querySelectorAll('img').forEach(im=>im.onclick=()=>{ const o=document.createElement('div'); o.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:99;display:flex;align-items:center;justify-content:center;padding:12px'; o.innerHTML='<img src="'+im.src+'" style="width:100%;height:100%;object-fit:contain">'; o.onclick=()=>o.remove(); document.body.appendChild(o); });
     }catch(e){ box.innerHTML=''; fail(e); }
   });
+}
+
+// ================= QUOTE SHEET: letterhead, lines, VAT, save to cloud, print / PDF, email, customer portal =================
+const Q_TERMS='Prices exclude VAT, which is added at the current rate.\nPayment terms: 30 days from the date of invoice unless agreed otherwise.\nWork is quoted for normal working hours unless stated.\nAny additional work found to be necessary will be quoted separately before it is carried out.';
+const Q_INTRO='Thank you for your enquiry. We are pleased to quote for the following:';
+const QSTAT=[['draft','Draft'],['issued','Sent'],['accepted','Accepted'],['declined','Declined'],['cancelled','Cancelled']];
+const qNum=v=>{ const n=parseFloat(String(v==null?'':v).replace(/[£,\s]/g,'')); return isFinite(n)?n:0; };
+const qR2=n=>Math.round((n+Number.EPSILON)*100)/100;
+const qMoney=n=>'£'+qR2(n).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2});
+const qQty=l=>String(l.q==null?'':l.q).trim()===''?1:qNum(l.q);
+const qLine=l=>qR2(qQty(l)*qNum(l.u));
+function qCalc(d){ let sub=0; (d.lines||[]).forEach(l=>{ sub+=qLine(l); }); sub=qR2(sub); const vat=qR2(sub*qNum(d.vatRate)/100); return {sub,vat,total:qR2(sub+vat)}; }
+const qLong=s=>{ const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(s||'')); if(!m) return ''; return new Date(+m[1],+m[2]-1,+m[3],12).toLocaleDateString('en-GB',{day:'numeric',month:'long',year:'numeric'}); };
+const qUntil=d=>(d.date&&qNum(d.validDays)>0)?qLong(addDays(d.date,Math.round(qNum(d.validDays)))):'';
+const qDef=()=>Object.assign({validDays:30,vatRate:20,intro:Q_INTRO,terms:Q_TERMS,preparedBy:''},D.qdef||{});
+const qCust=name=>(D.custs||[]).find(x=>nk((x.data&&x.data.customer)||x.name_key)===nk(name));
+function qFresh(req){
+  const df=qDef(), cd=((req&&qCust(req.customer))||{}).data||{};
+  return {customer:req?(req.customer||''):'',address:cd.address||'',contact:req?(req.contact_name||''):'',email:req?(req.contact_email||cd.email||''):'',site:req?(req.site||''):'',yourRef:'',equipment:req?(req.equipment||''):'',
+    title:req?[req.work_type,req.equipment].filter(Boolean).join(' - '):'',intro:df.intro,lines:[{d:'',q:'1',u:''}],vatRate:df.vatRate,notes:'',terms:df.terms,validDays:df.validDays,date:todayIso(),preparedBy:whoName()||df.preparedBy||((D.profile&&D.profile.name)?D.profile.name.charAt(0).toUpperCase()+D.profile.name.slice(1):''),requestId:req?req.id:null};
+}
+const qFileName=(ref,d)=>('Quotation '+(ref||'draft')+(d.customer?' - '+d.customer:'')+'.pdf').replace(/[^A-Za-z0-9 ._()-]/g,'-').replace(/\s+/g,' ').slice(0,120);
+async function loadQuoteDocs(){
+  D.quoteDocs=await getAll('quote_docs','select=id,ref,request_id,customer,status,data,subtotal,vat,total,portal_quote_id,pdf_path,created_by_email,created_at,updated_at,issued_at&order=created_at.desc').catch(()=>[]);
+  D.portalQuotes=await getAll('portal_quotes','select=id,ref,status,decided_by,decided_at,decision_note,sent_at').catch(()=>[]);
+}
+
+// ---------- the PDF: drawn directly (crisp text, real A4 pages, the Key Engineering letterhead on every page) ----------
+async function qPdf(d,ref){
+  if(!(await pdfLibs())) throw new Error('Could not load the PDF tools - check your internet connection and try again.');
+  const {jsPDF}=window.jspdf, pdf=new jsPDF({unit:'mm',format:'a4',orientation:'portrait'});
+  const NAVY=[23,54,93], AMB=[242,169,0], GREY=[90,107,128], L=15, R=195, W=180, TOP2=24, BOT=266;
+  const T=s=>String(s==null?'':s).replace(/[‘’]/g,"'").replace(/[“”]/g,'"').replace(/[–—]/g,'-').replace(/…/g,'...').replace(/×/g,'x').replace(/ /g,' ').replace(/[^\x09\x0a\x0d\x20-\x7e\xa3]/g,'');
+  const head1=()=>{
+    pdf.setFillColor(AMB[0],AMB[1],AMB[2]); pdf.rect(L,8,3.5,27,'F'); pdf.setFillColor(NAVY[0],NAVY[1],NAVY[2]); pdf.rect(L+3.5,8,W-3.5,27,'F');
+    pdf.setTextColor(255,255,255); pdf.setFont('helvetica','bold'); pdf.setFontSize(22); pdf.text('Key Engineering (Chesterfield) Ltd',L+9,19);
+    pdf.setTextColor(AMB[0],AMB[1],AMB[2]); pdf.setFontSize(10); pdf.text('Electrical Overhead Crane, Plant & Fork Lift Truck Repair Specialists',L+9,26);
+    pdf.setTextColor(220,230,242); pdf.setFont('helvetica','normal'); pdf.setFontSize(9); pdf.text('24 Hour Breakdown Service',L+9,31.5);
+  };
+  const head2=()=>{
+    pdf.setFont('helvetica','bold'); pdf.setFontSize(9); pdf.setTextColor(NAVY[0],NAVY[1],NAVY[2]); pdf.text('KEY ENGINEERING',L,13);
+    const w=pdf.getTextWidth('KEY ENGINEERING'); pdf.setFont('helvetica','normal'); pdf.setTextColor(GREY[0],GREY[1],GREY[2]); pdf.text('  (Chesterfield) Ltd',L+w,13);
+    pdf.setDrawColor(AMB[0],AMB[1],AMB[2]); pdf.setLineWidth(0.5); pdf.line(L,15.5,R,15.5);
+  };
+  const foot=()=>{
+    pdf.setDrawColor(AMB[0],AMB[1],AMB[2]); pdf.setLineWidth(0.5); pdf.line(L,272,R,272);
+    pdf.setFont('helvetica','bold'); pdf.setFontSize(8); pdf.setTextColor(NAVY[0],NAVY[1],NAVY[2]);
+    pdf.text('Key Engineering (Chesterfield) Ltd, The Bungalow, Whittington Lane, Unstone, Dronfield, S18 4DQ',105,277,{align:'center'});
+    pdf.text('Tel: 07971 222574, 01246 413524  |  VAT Reg No: 875 1100 42  |  Company Reg No: 06984165  GB875110042000',105,281,{align:'center'});
+    pdf.setFont('helvetica','italic'); pdf.setFontSize(7.5); pdf.setTextColor(GREY[0],GREY[1],GREY[2]);
+    pdf.text('The title of the goods remain the property of Key Engineering (Chesterfield) Ltd until paid in full.',105,285,{align:'center'});
+  };
+  head1(); foot();
+  let y=44;
+  const page=()=>{ pdf.addPage(); head2(); foot(); y=TOP2; };
+  const need=h=>{ if(y+h>BOT) page(); };
+  const ink=(size,style,col)=>{ pdf.setFont('helvetica',style||'normal'); pdf.setFontSize(size); const c=col||[20,20,20]; pdf.setTextColor(c[0],c[1],c[2]); };
+  const para=(txt,x,w,size,style,col,gap)=>{ ink(size,style,col); const step=size*0.3528*1.4; String(T(txt)).split('\n').forEach(par=>{ const ls=par.trim()===''?['']:pdf.splitTextToSize(par,w); ls.forEach(ln=>{ need(step); pdf.text(ln,x,y); y+=step; }); }); y+=(gap==null?1.5:gap); };
+
+  // title + reference block
+  ink(20,'bold',NAVY); pdf.text('QUOTATION',L,y+2);
+  const meta=[['Quote no:',ref||'(draft)'],['Date:',qLong(d.date)]]; if(qUntil(d)) meta.push(['Valid until:',qUntil(d)]); if(String(d.yourRef||'').trim()) meta.push(['Your ref:',T(d.yourRef).slice(0,40)]);
+  let my=y-1; meta.forEach(([k,v])=>{ ink(9,'normal',GREY); pdf.text(k,138,my); ink(9,'bold',[20,20,20]); pdf.text(T(v),R,my,{align:'right'}); my+=5; });
+  y=Math.max(y+10,my+1);
+  pdf.setDrawColor(AMB[0],AMB[1],AMB[2]); pdf.setLineWidth(0.6); pdf.line(L,y,R,y); y+=6;
+
+  // addressee
+  para(d.customer,L,95,11,'bold',[20,20,20],0.5);
+  if(String(d.address||'').trim()) para(d.address,L,95,9.5,'normal',[40,40,40],0.5);
+  if(String(d.contact||'').trim()) para('FAO: '+d.contact,L,95,9.5,'normal',[40,40,40],0.5);
+  y+=2;
+  [['Site: ',d.site],['Equipment: ',d.equipment]].forEach(([k,v])=>{ if(String(v||'').trim()){ need(5); ink(9.5,'bold',NAVY); pdf.text(k,L,y); const kw=pdf.getTextWidth(k); ink(9.5,'normal',[20,20,20]); const ls=pdf.splitTextToSize(T(v),W-kw-1); ls.forEach((ln,i)=>{ if(i) need(4.8); pdf.text(ln,L+kw,y); y+=4.8; }); } });
+  y+=3;
+  if(String(d.title||'').trim()) para(d.title,L,W,12,'bold',NAVY,2);
+  if(String(d.intro||'').trim()) para(d.intro,L,W,10,'normal',[20,20,20],3);
+
+  // lines table
+  const CQ=134, CU=162, CT=R-2;
+  const descW=CQ-L-2-14;
+  const thead=()=>{ need(14); pdf.setFillColor(NAVY[0],NAVY[1],NAVY[2]); pdf.rect(L,y-4.6,W,7,'F'); ink(9,'bold',[255,255,255]); pdf.text('Description',L+2,y); pdf.text('Qty',CQ,y,{align:'right'}); pdf.text('Unit price',CU,y,{align:'right'}); pdf.text('Amount',CT,y,{align:'right'}); y+=6; };
+  thead();
+  (d.lines||[]).filter(l=>String(l.d||'').trim()||qNum(l.u)).forEach(l=>{
+    ink(9.5,'normal',[20,20,20]); const step=9.5*0.3528*1.4, ls=pdf.splitTextToSize(T(l.d||''),descW), h=Math.max(ls.length,1)*step+3;
+    if(y+h>BOT){ page(); thead(); }
+    ink(9.5,'normal',[20,20,20]); ls.forEach((ln,i)=>pdf.text(ln,L+2,y+i*step));
+    pdf.text(String(qQty(l)).replace(/\.0+$/,''),CQ,y,{align:'right'}); pdf.text(qMoney(qNum(l.u)),CU,y,{align:'right'}); pdf.text(qMoney(qLine(l)),CT,y,{align:'right'});
+    y+=Math.max(ls.length,1)*step+1.2; pdf.setDrawColor(220,224,230); pdf.setLineWidth(0.2); pdf.line(L,y,R,y); y+=3.2;
+  });
+  // totals
+  const c=qCalc(d); need(24); y+=2;
+  const tot=(k,v,bold)=>{ ink(bold?11:9.5,bold?'bold':'normal',bold?NAVY:[20,20,20]); pdf.text(k,CU,y,{align:'right'}); pdf.text(v,CT,y,{align:'right'}); y+=bold?7:5.2; };
+  tot('Subtotal (ex VAT)',qMoney(c.sub)); tot('VAT @ '+String(qNum(d.vatRate)).replace(/\.0+$/,'')+'%',qMoney(c.vat));
+  pdf.setDrawColor(AMB[0],AMB[1],AMB[2]); pdf.setLineWidth(0.6); pdf.line(112,y-3.2,R,y-3.2); y+=1.2; tot('TOTAL',qMoney(c.total),true);
+  y+=3;
+  if(String(d.notes||'').trim()){ need(14); ink(10,'bold',NAVY); pdf.text('Notes',L,y); y+=5; para(d.notes,L,W,9.5,'normal',[20,20,20],3); }
+  if(String(d.terms||'').trim()){ need(14); ink(10,'bold',NAVY); pdf.text('Terms',L,y); y+=5; String(T(d.terms)).split('\n').filter(s=>s.trim()).forEach(s=>para('- '+s.trim(),L,W,8.5,'normal',[50,50,50],0.6)); y+=2.5; }
+  need(34);
+  para('To accept this quotation please reply to this email or contact us, quoting reference '+(ref||'')+' and your official order number.',L,W,9.5,'normal',[20,20,20],4);
+  para('Yours faithfully,',L,W,9.5,'normal',[20,20,20],9);
+  if(String(d.preparedBy||'').trim()) para(d.preparedBy,L,W,10,'bold',[20,20,20],0.5);
+  para('for Key Engineering (Chesterfield) Ltd',L,W,9.5,'normal',GREY,0);
+  const n=pdf.getNumberOfPages(); if(n>1){ for(let i=1;i<=n;i++){ pdf.setPage(i); ink(7.5,'normal',GREY); pdf.text('Page '+i+' of '+n,R,268.5,{align:'right'}); } }
+  return {blob:pdf.output('blob'),filename:qFileName(ref,d)};
+}
+
+// ---------- on-screen preview (the same layout, white paper) ----------
+function qPreviewHtml(d,ref){
+  const e=esc, nl=s=>e(s).replace(/\n/g,'<br>'), c=qCalc(d), until=qUntil(d);
+  const rows=(d.lines||[]).filter(l=>String(l.d||'').trim()||qNum(l.u)).map(l=>`<tr><td>${nl(l.d||'')}</td><td class="r">${e(String(qQty(l)).replace(/\.0+$/,''))}</td><td class="r">${qMoney(qNum(l.u))}</td><td class="r">${qMoney(qLine(l))}</td></tr>`).join('')||'<tr><td colspan="4" style="color:#999">No lines yet</td></tr>';
+  return `<div class="qpg"><div class="qph"><i></i><div><b>Key Engineering (Chesterfield) Ltd</b><span>Electrical Overhead Crane, Plant &amp; Fork Lift Truck Repair Specialists</span><em>24 Hour Breakdown Service</em></div></div>
+  <div class="qpb"><div class="qtop"><div class="qh1">QUOTATION</div><table class="qmeta"><tr><td>Quote no:</td><th>${e(ref||'(given when saved)')}</th></tr><tr><td>Date:</td><th>${e(qLong(d.date))}</th></tr>${until?`<tr><td>Valid until:</td><th>${e(until)}</th></tr>`:''}${String(d.yourRef||'').trim()?`<tr><td>Your ref:</td><th>${e(d.yourRef)}</th></tr>`:''}</table></div>
+  <div class="qto"><b>${e(d.customer)||'<span style="color:#999">Customer</span>'}</b>${d.address?'<br>'+nl(d.address):''}${d.contact?'<br>FAO: '+e(d.contact):''}</div>
+  ${d.site?`<div class="qkv"><b>Site:</b> ${e(d.site)}</div>`:''}${d.equipment?`<div class="qkv"><b>Equipment:</b> ${e(d.equipment)}</div>`:''}
+  ${d.title?`<div class="qh2">${e(d.title)}</div>`:''}${d.intro?`<p>${nl(d.intro)}</p>`:''}
+  <table class="qlines"><tr><th style="text-align:left">Description</th><th class="r">Qty</th><th class="r">Unit price</th><th class="r">Amount</th></tr>${rows}</table>
+  <table class="qtot"><tr><td>Subtotal (ex VAT)</td><td class="r">${qMoney(c.sub)}</td></tr><tr><td>VAT @ ${e(String(qNum(d.vatRate)))}%</td><td class="r">${qMoney(c.vat)}</td></tr><tr class="g"><td>TOTAL</td><td class="r">${qMoney(c.total)}</td></tr></table>
+  ${d.notes?`<div class="qh3">Notes</div><p>${nl(d.notes)}</p>`:''}${d.terms?`<div class="qh3">Terms</div><ul class="qterms">${String(d.terms).split('\n').filter(s=>s.trim()).map(s=>'<li>'+e(s.trim())+'</li>').join('')}</ul>`:''}
+  <p style="margin-top:14px">To accept this quotation please reply to this email or contact us, quoting reference ${e(ref||'')} and your official order number.</p><p style="margin:10px 0 2px">Yours faithfully,</p><p style="margin:22px 0 0"><b>${e(d.preparedBy||'')}</b><br><span style="color:#5a6b80">for Key Engineering (Chesterfield) Ltd</span></p></div>
+  <div class="qpf"><b>Key Engineering (Chesterfield) Ltd, The Bungalow, Whittington Lane, Unstone, Dronfield, S18 4DQ</b><b>Tel: 07971 222574, 01246 413524 &nbsp;|&nbsp; VAT Reg No: 875 1100 42 &nbsp;|&nbsp; Company Reg No: 06984165 &nbsp; GB875110042000</b><i>The title of the goods remain the property of Key Engineering (Chesterfield) Ltd until paid in full.</i></div></div>`;
+}
+const Q_CSS=`.qm .qgrid{display:grid;grid-template-columns:minmax(330px,1fr) minmax(0,1.15fr);gap:16px;align-items:start}@media(max-width:900px){.qm .qgrid{grid-template-columns:1fr}}
+.qm label.f{display:block;margin-top:8px;font-size:12px}.qm label.f input,.qm label.f textarea,.qm label.f select{width:100%;box-sizing:border-box}
+.qm .qlines2{width:100%;border-collapse:collapse}.qm .qlines2 td{padding:3px 3px 3px 0;vertical-align:top}.qm .qlines2 th{font-size:11px;text-align:left;font-weight:600;opacity:.7}
+.qm .qpg{background:#fff;color:#111;font:12px/1.45 Arial,Helvetica,sans-serif;border:1px solid #c9cfd8;box-shadow:0 2px 12px rgba(0,0,0,.18);max-width:794px}
+.qm .qph{display:flex;background:#17365d}.qm .qph i{width:14px;background:#f2a900}.qm .qph div{padding:14px 18px}.qm .qph b{display:block;color:#fff;font-size:21px}.qm .qph span{display:block;color:#f2a900;font-weight:700;font-size:11px;margin-top:3px}.qm .qph em{display:block;color:#dce6f2;font-size:10px;font-style:normal;margin-top:2px}
+.qm .qpb{padding:16px 22px 10px}.qm .qtop{display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #f2a900;padding-bottom:8px;margin-bottom:10px}.qm .qh1{color:#17365d;font-size:22px;font-weight:700}
+.qm .qmeta td{color:#5a6b80;padding:0 8px 0 0;font-size:11px}.qm .qmeta th{text-align:right;font-size:11px}.qm .qto{margin:6px 0}.qm .qkv{font-size:11.5px}.qm .qkv b{color:#17365d}
+.qm .qh2{color:#17365d;font-size:14px;font-weight:700;margin:12px 0 4px}.qm .qh3{color:#17365d;font-size:12px;font-weight:700;margin:10px 0 3px}.qm .qpb p{margin:4px 0}
+.qm .qlines{width:100%;border-collapse:collapse;margin:8px 0}.qm .qlines th{background:#17365d;color:#fff;padding:5px 6px;font-size:11px}.qm .qlines td{padding:6px;border-bottom:1px solid #dde1e7;vertical-align:top}.qm .r{text-align:right;white-space:nowrap}
+.qm .qtot{margin-left:auto;border-collapse:collapse;min-width:230px}.qm .qtot td{padding:3px 6px}.qm .qtot .g td{border-top:2px solid #f2a900;font-weight:700;color:#17365d;font-size:14px}
+.qm .qterms{margin:3px 0 0 18px;padding:0;font-size:11px;color:#333}.qm .qpf{text-align:center;border-top:2px solid #f2a900;margin:8px 22px 12px;padding-top:6px;font-size:9.5px;color:#17365d}.qm .qpf b,.qm .qpf i{display:block}.qm .qpf i{color:#5a6b80;font-size:9px}
+.qm .qsav{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;position:sticky;bottom:0;background:var(--card,#fff);padding:8px 0}`;
+
+// ---------- the editor ----------
+function quoteModal(opts){
+  opts=opts||{}; let doc=opts.doc||null; const req=opts.request||null, dup=opts.dup||null;
+  let d=doc?Object.assign(qFresh(null),doc.data||{}):dup?Object.assign(qFresh(null),dup.data||{},{date:todayIso(),requestId:null}):qFresh(req);
+  if(!Array.isArray(d.lines)||!d.lines.length) d.lines=[{d:'',q:'1',u:''}];
+  let ref=doc?doc.ref:'', id=doc?doc.id:null, status=doc?doc.status:'draft', portalId=doc?doc.portal_quote_id:null, pdfPath=doc?doc.pdf_path:null, dirty=false;
+  const rq=req||(d.requestId?(D.quotes||[]).find(x=>x.id===d.requestId):null);
+  const m=document.createElement('div'); m.className='regmodal qm';
+  const fld=(k,l,type,extra)=>`<label class="f">${l}${type==='ta'?`<textarea data-k="${k}" rows="${(extra&&extra.rows)||3}">${esc(d[k]||'')}</textarea>`:`<input data-k="${k}" class="fld" type="${type||'text'}" value="${esc(d[k]||'')}"${extra&&extra.list?' list="'+extra.list+'"':''}${extra&&extra.ph?' placeholder="'+esc(extra.ph)+'"':''}>`}</label>`;
+  const names=[...new Set([...(D.custs||[]).map(x=>(x.data&&x.data.customer)||'').filter(Boolean),...(D.quotes||[]).map(x=>x.customer).filter(Boolean)])].sort();
+  const quick=ratesSet?[['Labour - normal time (per hour)',RATES.nt],['Labour - overtime (per hour)',RATES.ot],['Labour - double time (per hour)',RATES.dt],['Mileage (per mile)',RATES.mile],['Call-out charge',RATES.callout]].filter(x=>x[1]>0):[];
+  m.innerHTML=`<style>${Q_CSS}</style><div class="card" style="max-width:1240px;width:100%;max-height:96vh;overflow:auto">
+   <h2><span>📝 Quotation <b id="qRef">${esc(ref||'(number given when saved)')}</b> <span class="pill grey" id="qSt"></span></span><button id="qX">Close</button></h2>
+   ${rq?`<div class="note" style="margin:0 0 10px"><b>Engineer's request</b> - ${esc(rq.engineer_name||'')} · ${esc(rq.work_type||'')}${rq.equipment?' · '+esc(rq.equipment):''}${rq.site?' · '+esc(rq.site):''}${rq.urgency==='urgent'?' · <b>URGENT</b>':''}<div style="white-space:pre-wrap;margin-top:4px">${esc(rq.description||'')}</div><div class="small">${rq.contact_name?'Contact: '+esc(rq.contact_name)+' ':''}${esc(rq.contact_phone||'')}${rq.needed_by?' · Needed by '+uk(rq.needed_by):''} <button type="button" id="qPh" class="ghost" style="margin-left:6px">📷 Photos</button></div><div id="qPhBox" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px"></div></div>`:''}
+   <div class="qgrid"><div>
+    <datalist id="qNames">${names.map(n=>'<option value="'+esc(n)+'">').join('')}</datalist>
+    ${fld('customer','Customer','text',{list:'qNames'})}${fld('address','Customer address (saved for next time)','ta',{rows:3})}
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${fld('contact','FAO / contact')}${fld('email','Email to send to','email')}</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${fld('site','Site')}${fld('yourRef','Their ref / enquiry no.')}</div>
+    ${fld('equipment','Equipment')}${fld('title','Quote heading','text',{ph:'e.g. Repair of 5t overhead crane'})}
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px">${fld('date','Date','date')}${fld('validDays','Valid for (days)','number')}<label class="f">VAT<select data-k="vatRate"><option value="20">20%</option><option value="0">None (0%)</option><option value="5">5%</option></select></label></div>
+    ${fld('intro','Opening line','ta',{rows:2})}
+    <div style="margin-top:10px"><b class="small">Work and prices (ex VAT)</b>
+     <table class="qlines2"><thead><tr><th>Description</th><th>Qty</th><th>Unit £</th><th style="text-align:right">Amount</th><th></th></tr></thead><tbody id="qLines"></tbody></table>
+     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;align-items:center"><button type="button" id="qAdd">+ Add line</button>${quick.length?`<select id="qQuick"><option value="">+ Add from your rates…</option>${quick.map((x,i)=>`<option value="${i}">${esc(x[0])} - ${qMoney(x[1])}</option>`).join('')}</select>`:''}</div></div>
+    <div id="qTot" style="text-align:right;margin-top:8px;font-size:14px"></div>
+    ${fld('notes','Notes (shown on the quote)','ta',{rows:2})}${fld('terms','Terms','ta',{rows:5})}${fld('preparedBy','Prepared by')}
+    ${D.poAdmin?'<div class="small mute" style="margin-top:4px"><button type="button" class="ghost" id="qStd">Save the opening line, terms, VAT, validity and name as my standard</button></div>':''}
+   </div><div><div id="qPv"></div></div></div>
+   <div class="qsav"><button class="primary" id="qSave">💾 Save to cloud</button><button id="qPrint">🖨 Print</button><button id="qPdfBtn">⬇ PDF</button><button class="primary" id="qMail">✉ Email to customer</button><button id="qPortal">📤 Send to their portal</button><button id="qSent">✔ Mark as sent</button></div>
+   <div class="small" id="qMsg" style="margin-top:6px"></div></div>`;
+  document.body.appendChild(m);
+  const q=s=>m.querySelector(s), setMsg=h=>{ q('#qMsg').innerHTML=h; };
+  const stLabel=()=>{ const s=QSTAT.find(x=>x[0]===status); q('#qSt').textContent=s?s[1]:status; q('#qRef').textContent=ref||'(number given when saved)'; };
+  m.querySelectorAll('[data-k]').forEach(i=>{ if(i.tagName==='SELECT') i.value=String(d[i.dataset.k]==null?'20':d[i.dataset.k]); });
+  const lineRow=(l,i)=>`<tr data-i="${i}"><td><textarea data-lf="d" rows="2" style="width:100%;min-width:130px" placeholder="Description of work / item">${esc(l.d)}</textarea></td><td><input data-lf="q" class="fld" inputmode="decimal" value="${esc(l.q)}" style="width:52px"></td><td><input data-lf="u" class="fld" inputmode="decimal" value="${esc(l.u)}" style="width:80px" placeholder="0.00"></td><td class="qlt" style="text-align:right;white-space:nowrap">${qMoney(qLine(l))}</td><td><button type="button" data-lx="${i}" title="Remove this line">✕</button></td></tr>`;
+  const drawLines=()=>{ q('#qLines').innerHTML=d.lines.map(lineRow).join(''); };
+  const read=()=>{ m.querySelectorAll('[data-k]').forEach(i=>{ d[i.dataset.k]=i.value; }); d.lines=[...m.querySelectorAll('#qLines tr')].map(tr=>({d:tr.querySelector('[data-lf="d"]').value,q:tr.querySelector('[data-lf="q"]').value,u:tr.querySelector('[data-lf="u"]').value})); return d; };
+  const upd=()=>{ read(); const c=qCalc(d); m.querySelectorAll('#qLines tr').forEach((tr,i)=>{ tr.querySelector('.qlt').textContent=qMoney(qLine(d.lines[i])); }); q('#qTot').innerHTML=`Subtotal <b>${qMoney(c.sub)}</b> · VAT ${esc(String(qNum(d.vatRate)))}% <b>${qMoney(c.vat)}</b> · Total <b style="font-size:17px">${qMoney(c.total)}</b>`; q('#qPv').innerHTML=qPreviewHtml(d,ref); };
+  drawLines(); stLabel(); upd();
+  let tmr=null; m.addEventListener('input',ev=>{ dirty=true; clearTimeout(tmr); tmr=setTimeout(upd,80); if(ev.target&&ev.target.dataset&&ev.target.dataset.k==='customer'){ const cu=qCust(ev.target.value); if(cu&&cu.data){ if(!q('[data-k="address"]').value.trim()&&cu.data.address) q('[data-k="address"]').value=cu.data.address; if(!q('[data-k="email"]').value.trim()&&cu.data.email) q('[data-k="email"]').value=cu.data.email; upd(); } } });
+  m.addEventListener('change',()=>{ dirty=true; upd(); });
+  q('#qAdd').onclick=()=>{ read(); d.lines.push({d:'',q:'1',u:''}); drawLines(); upd(); const t=m.querySelectorAll('#qLines textarea'); if(t.length) t[t.length-1].focus(); };
+  if(q('#qQuick')) q('#qQuick').onchange=ev=>{ const x=quick[+ev.target.value]; if(!x) return; read(); const blank=d.lines.length===1&&!String(d.lines[0].d).trim()&&!qNum(d.lines[0].u); const nl={d:x[0].replace(/ \(per .*\)$/,''),q:'1',u:String(x[1])}; if(blank) d.lines=[nl]; else d.lines.push(nl); drawLines(); ev.target.value=''; dirty=true; upd(); };
+  q('#qLines').addEventListener('click',ev=>{ const b=ev.target.closest('[data-lx]'); if(!b) return; read(); d.lines.splice(+b.dataset.lx,1); if(!d.lines.length) d.lines=[{d:'',q:'1',u:''}]; drawLines(); dirty=true; upd(); });
+  const close=()=>{ if(dirty&&!confirm('Close without saving your changes?')) return; m.remove(); };
+  q('#qX').onclick=close; m.onclick=ev=>{ if(ev.target===m) close(); };
+  if(q('#qPh')) q('#qPh').onclick=async()=>{ const box=q('#qPhBox'); box.innerHTML='<span class="small mute">Loading…</span>'; try{ const r=await (await api('/rest/v1/quote_requests?id=eq.'+encodeURIComponent(rq.id)+'&select=photos')).json(); const ph=(r[0]&&r[0].photos)||[]; box.innerHTML=ph.length?ph.map(u=>`<img src="${u}" style="width:100px;height:100px;object-fit:cover;border-radius:8px;cursor:pointer" alt="">`).join(''):'<span class="small mute">No photos with this request.</span>'; box.querySelectorAll('img').forEach(im=>im.onclick=()=>{ const o=document.createElement('div'); o.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:99;display:flex;align-items:center;justify-content:center;padding:12px'; o.innerHTML='<img src="'+im.src+'" style="width:100%;height:100%;object-fit:contain">'; o.onclick=()=>o.remove(); document.body.appendChild(o); }); }catch(e){ box.innerHTML='<span class="err">'+esc(e.message)+'</span>'; } };
+  const rpc=(fn,b)=>api('/rest/v1/rpc/'+fn,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});
+  const busy=(b,txt,fn)=>async()=>{ const o=b.textContent; m.querySelectorAll('.qsav button').forEach(x=>{ x.disabled=true; }); b.textContent=txt; try{ await fn(); }catch(e){ if(!(e&&e.name==='AbortError')) setMsg('<span class="err">'+esc(e.message||e)+'</span>'); } m.querySelectorAll('.qsav button').forEach(x=>{ x.disabled=false; }); b.textContent=o; };
+  const storePath=p=>p.split('/').map(encodeURIComponent).join('/');
+  async function save(newStatus){
+    read(); if(!String(d.customer).trim()) throw new Error('Type the customer name first.');
+    if(!d.lines.some(l=>String(l.d||'').trim()||qNum(l.u))) throw new Error('Add at least one line of work first.');
+    if(newStatus) status=newStatus;
+    if(!ref) ref=await (await rpc('next_quote_ref')).json();
+    const c=qCalc(d), now=new Date().toISOString();
+    const row={ref,request_id:d.requestId||null,customer:String(d.customer).trim(),data:d,subtotal:c.sub,vat:c.vat,total:c.total,status,portal_quote_id:portalId||null,updated_at:now};
+    if(status==='issued'&&!(doc&&doc.issued_at)) row.issued_at=now;
+    if(!id){ row.created_by_email=(D.profile&&D.profile.name)||null; const r=await (await api('/rest/v1/quote_docs',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify(row)})).json(); id=r[0].id; doc=r[0]; }
+    else { await api('/rest/v1/quote_docs?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify(row)}); doc=Object.assign({},doc||{},row); }
+    stLabel(); dirty=false;
+    let note='';
+    // the PDF copy is filed in the cloud next to the customer documents
+    try{
+      const r=await qPdf(d,ref), path='quotes/'+r.filename, hdr={apikey:SB.key,Authorization:'Bearer '+await token()};
+      for(const p of [...new Set([pdfPath,path].filter(Boolean))]) await fetch(SB.url+'/storage/v1/object/customer-docs/'+storePath(p),{method:'DELETE',headers:hdr}).catch(()=>{});
+      const up=await fetch(SB.url+'/storage/v1/object/customer-docs/'+storePath(path),{method:'POST',headers:Object.assign({'Content-Type':'application/pdf'},hdr),body:r.blob});
+      if(up.ok){ pdfPath=path; await api('/rest/v1/quote_docs?id=eq.'+encodeURIComponent(id),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({pdf_path:path})}); doc.pdf_path=path; }
+      else note=' (the PDF copy could not be filed in the cloud)';
+    }catch(e){ note=' (the PDF copy could not be filed in the cloud: '+(e.message||e)+')'; }
+    // keep the engineer's request in step
+    if(d.requestId){ try{ const rr=(D.quotes||[]).find(x=>x.id===d.requestId); const ns=status==='issued'?'quoted':status==='accepted'?'won':status==='declined'?'lost':(rr&&rr.status!=='new'?rr.status:'in_progress'); await rpc('set_quote_status',{request_id:d.requestId,new_status:ns,new_ref:ref}); if(rr&&rr.status!==ns&&ns==='quoted') notifyReq('quote',d.requestId); }catch(e){} }
+    // remember the customer's address / email for next time
+    try{ const cu=qCust(d.customer); if(cu){ const nm=(cu.data&&cu.data.customer)||d.customer; if(String(d.address||'').trim()&&String(d.address).trim()!==String((cu.data||{}).address||'')) await saveCustField(nm,'address',String(d.address).trim()); if(!((cu.data||{}).email)&&isEmail(d.email)) await saveCustField(nm,'email',String(d.email).trim()); } }catch(e){}
+    await loadQuoteDocs(); try{ render(); }catch(e){}
+    return note;
+  }
+  q('#qSave').onclick=busy(q('#qSave'),'Saving…',async()=>{ const note=await save(); setMsg('✅ Saved as <b>'+esc(ref)+'</b> - kept in the cloud, you can open it again from the Quotes list.'+esc(note)); });
+  q('#qPdfBtn').onclick=busy(q('#qPdfBtn'),'Making PDF…',async()=>{ read(); if(!String(d.customer).trim()) throw new Error('Type the customer name first.'); await save(); const r=await qPdf(d,ref); const a=document.createElement('a'); a.href=URL.createObjectURL(r.blob); a.download=r.filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),4000); setMsg('Saved "'+esc(r.filename)+'" to your Downloads and filed in the cloud.'); });
+  q('#qPrint').onclick=busy(q('#qPrint'),'Preparing…',async()=>{ read(); if(!String(d.customer).trim()) throw new Error('Type the customer name first.'); const w=window.open('','_blank'); try{ await save(); const r=await qPdf(d,ref), url=URL.createObjectURL(r.blob); if(w){ w.location.href=url; setMsg('The quote opened in a new tab - press the printer button there (or Ctrl+P).'); } else { const a=document.createElement('a'); a.href=url; a.download=r.filename; document.body.appendChild(a); a.click(); a.remove(); setMsg('Your browser blocked the new tab, so the PDF was saved to Downloads - open it to print.'); } setTimeout(()=>URL.revokeObjectURL(url),60000); }catch(e){ if(w) w.close(); throw e; } });
+  const b64=blob=>new Promise((res,rej)=>{ const f=new FileReader(); f.onload=()=>res(String(f.result).split(',')[1]); f.onerror=rej; f.readAsDataURL(blob); });
+  q('#qMail').onclick=busy(q('#qMail'),'Sending…',async()=>{
+    read(); const to=String(d.email||'').trim();
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to.split(/[,;]/)[0].trim())) throw new Error('Type the customer\'s email address in the "Email to send to" box first.');
+    await save(); const r=await qPdf(d,ref), c=qCalc(d);
+    const subject='Quotation '+ref+(d.title?' - '+d.title:'')+(d.site?', '+d.site:'');
+    const body='Dear '+(String(d.contact||'').trim()||'Sir / Madam')+',\n\nThank you for your enquiry. Please find attached our quotation '+ref+(d.title?' for '+d.title:'')+(d.site?' at '+d.site:'')+'.\n\nTotal: '+qMoney(c.sub)+(qNum(d.vatRate)?' plus VAT ('+qMoney(c.total)+' including VAT)':' (no VAT)')+(qUntil(d)?'. This quotation is valid until '+qUntil(d)+'.':'.')+'\n\nTo go ahead, please reply to this email with your official order number.\n\nKind regards,\n'+(String(d.preparedBy||'').trim()||'Key Engineering (Chesterfield) Ltd')+'\nKey Engineering (Chesterfield) Ltd\nTel: 01246 413524';
+    try{
+      const res=await fetch(SB.url+'/functions/v1/send-job-sheet',{method:'POST',headers:{'Content-Type':'application/json',apikey:SB.key,Authorization:'Bearer '+await token()},body:JSON.stringify({to,subject,text:body,filename:r.filename,pdf_base64:await b64(r.blob)})});
+      const out=await res.json().catch(()=>({}));
+      if(res.ok&&out.ok){ await save('issued'); setMsg('✅ <b>Sent</b> to '+esc(to)+' with the quotation PDF attached (a copy went to the office inbox). Marked as sent.'); return; }
+      if(out.error&&out.error!=='not_configured'&&res.status!==503) throw new Error(out.error==='send_failed'?'The email could not be sent. '+(out.detail||''):out.error);
+    }catch(e){ if(e&&/Only the office|sign in|valid|Missing|too large|could not be sent/i.test(e.message||'')) throw e; }
+    const file=new File([r.blob],r.filename,{type:'application/pdf'});
+    if(navigator.canShare&&navigator.canShare({files:[file]})){ setMsg('Automatic sending is not switched on yet - choose Mail from the share sheet to send the PDF. Press <b>Mark as sent</b> afterwards.'); await navigator.share({files:[file]}); return; }
+    const a=document.createElement('a'); a.href=URL.createObjectURL(r.blob); a.download=r.filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(()=>URL.revokeObjectURL(a.href),4000);
+    setMsg('Automatic sending is not switched on yet. PDF saved to Downloads as <b>'+esc(r.filename)+'</b>. If no email opens, use Outlook / webmail: <button type="button" class="ghost" id="qC1">Copy address</button> <button type="button" class="ghost" id="qC2">Copy subject</button> <button type="button" class="ghost" id="qC3">Copy message</button> then attach the PDF and press <b>Mark as sent</b>.');
+    [['#qC1',to],['#qC2',subject],['#qC3',body]].forEach(([sel,txt])=>{ const bb=q(sel); if(bb) bb.onclick=async()=>{ await copyText(txt); bb.textContent='Copied ✓'; }; });
+    setTimeout(()=>{ location.href='mailto:'+encodeURIComponent(to).replace(/%40/g,'@').replace(/%2C/g,',')+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body); },500);
+  });
+  q('#qPortal').onclick=busy(q('#qPortal'),'Sending…',async()=>{
+    read(); const cu=qCust(d.customer);
+    if(!cu) throw new Error('"'+d.customer+'" is not on the customer list with a portal PIN, so they could not see it there. Add them to the customer list first (the name must match).');
+    const c=qCalc(d); if(!c.sub) throw new Error('Put a price on at least one line first.');
+    if(portalId&&!confirm('This quote is already on their portal. Send it again?')) return;
+    if(!confirm('Send quotation '+qMoney(c.total)+' (inc VAT) to '+((cu.data&&cu.data.customer)||d.customer)+"'s portal? They can approve or decline it there and you will get an alert.")) return;
+    await save();
+    const lines=d.lines.filter(l=>String(l.d||'').trim()||qNum(l.u)).map(l=>{ const p=String(l.d||'').trim().split('\n'); return {crane:'',label:p[0].slice(0,200),note:(p.slice(1).join(' ')+(qQty(l)!==1?' ('+qQty(l)+' x '+qMoney(qNum(l.u))+')':'')).trim().slice(0,400),price:qLine(l)}; });
+    const r=await (await api('/rest/v1/portal_quotes',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'return=representation'},body:JSON.stringify({ref,customer:(cu.data&&cu.data.customer)||d.customer,title:String(d.title||'Quotation').slice(0,200),lines,subtotal:c.sub,vat:c.vat,total:c.total,created_by_email:(D.profile&&D.profile.name)||null})})).json();
+    portalId=r[0].id; await save('issued'); setMsg('✅ On <b>'+esc((cu.data&&cu.data.customer)||d.customer)+'</b>\'s portal as '+esc(ref)+'. You will get an alert when they approve or decline it.');
+  });
+  q('#qSent').onclick=busy(q('#qSent'),'Saving…',async()=>{ const note=await save('issued'); setMsg('✅ Marked as sent. '+esc(note)); });
+  if(q('#qStd')) q('#qStd').onclick=busy(q('#qStd'),'Saving…',async()=>{ read(); const data={validDays:Math.round(qNum(d.validDays))||30,vatRate:qNum(d.vatRate),intro:d.intro,terms:d.terms,preparedBy:d.preparedBy}; await api('/rest/v1/app_rates?on_conflict=key',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({key:'quote_defaults',data,updated_at:new Date().toISOString()})}); D.qdef=data; setMsg('✅ Saved - new quotes will start with this wording.'); });
+}
+async function qOpenPdf(path){ const w=window.open('','_blank'); try{ const r=await (await api('/storage/v1/object/sign/customer-docs/'+path.split('/').map(encodeURIComponent).join('/'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expiresIn:300})})).json(); const rel=String(r.signedURL||r.signedUrl||''); const url=rel.startsWith('http')?rel:SB.url+'/storage/v1'+(rel.startsWith('/')?'':'/')+rel; if(w) w.location.href=url; else location.href=url; }catch(e){ if(w) w.close(); $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; } }
+async function qSetStatus(row,ns){
+  await api('/rest/v1/quote_docs?id=eq.'+encodeURIComponent(row.id),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({status:ns,updated_at:new Date().toISOString()})});
+  if(row.request_id){ const rs=ns==='issued'?'quoted':ns==='accepted'?'won':ns==='declined'?'lost':ns==='cancelled'?'closed':null; if(rs){ try{ await api('/rest/v1/rpc/set_quote_status',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({request_id:row.request_id,new_status:rs,new_ref:row.ref})}); }catch(e){} } }
+  await loadQuoteDocs(); await load(); render();
+}
+function qSavedCard(){
+  const rows=(D.quoteDocs||[]).slice(0,40), pq={}; (D.portalQuotes||[]).forEach(x=>{ pq[x.id]=x; }); if(!rows.length) return '';
+  return `<div class="card" style="margin-bottom:10px"><h2>📄 Saved quotations <span class="mute small">${rows.length} most recent · kept in the cloud</span></h2><div class="wrap"><table><tr><th>Ref</th><th>Customer</th><th>Heading</th><th>Total inc VAT</th><th>Status</th><th>Saved</th><th></th></tr>${rows.map(r=>{ const p=r.portal_quote_id?pq[r.portal_quote_id]:null, dd=r.data||{};
+    const portal=p?(p.status==='approved'?`<div class="small" style="color:#2e7d32"><b>✅ Customer approved on portal</b> (${esc(p.decided_by||'')} ${uk(String(p.decided_at||'').slice(0,10))})</div>`:p.status==='declined'?`<div class="small" style="color:#c62828"><b>Customer declined on portal</b> (${esc(p.decided_by||'')})</div>`:p.status==='sent'?'<div class="small mute">On portal - awaiting their answer</div>':''):'';
+    return `<tr><td><b>${esc(r.ref)}</b></td><td>${esc(r.customer)}</td><td>${esc(dd.title||'')}</td><td>${qMoney(r.total)}</td><td>${D.poAdmin?`<select data-qds="${esc(r.id)}">${QSTAT.map(([k,l])=>`<option value="${k}"${r.status===k?' selected':''}>${l}</option>`).join('')}</select>`:esc((QSTAT.find(x=>x[0]===r.status)||[0,r.status])[1])}${portal}</td><td>${uk(String(r.updated_at||r.created_at).slice(0,10))}</td><td style="white-space:nowrap"><button data-qdo="${esc(r.id)}">Open</button> <button data-qdd="${esc(r.id)}" title="Start a new quote from this one">Copy</button>${r.pdf_path?` <button data-qdp="${esc(r.id)}">PDF</button>`:''}</td></tr>`; }).join('')}</table></div></div>`;
+}
+function bindQuoteSheet(T){
+  T.querySelectorAll('[data-qnew]').forEach(b=>b.onclick=()=>quoteModal({}));
+  T.querySelectorAll('[data-qmk]').forEach(b=>b.onclick=()=>{ const rq=(D.quotes||[]).find(x=>x.id===b.dataset.qmk); if(!rq) return; const ex=(D.quoteDocs||[]).find(x=>x.request_id===rq.id); quoteModal(ex?{doc:ex}:{request:rq}); });
+  const row=id=>(D.quoteDocs||[]).find(x=>x.id===id);
+  T.querySelectorAll('[data-qdo]').forEach(b=>b.onclick=()=>{ const r=row(b.dataset.qdo); if(r) quoteModal({doc:r}); });
+  T.querySelectorAll('[data-qdd]').forEach(b=>b.onclick=()=>{ const r=row(b.dataset.qdd); if(r) quoteModal({dup:r}); });
+  T.querySelectorAll('[data-qdp]').forEach(b=>b.onclick=()=>{ const r=row(b.dataset.qdp); if(r&&r.pdf_path) qOpenPdf(r.pdf_path); });
+  T.querySelectorAll('select[data-qds]').forEach(s=>s.onchange=async()=>{ const r=row(s.dataset.qds); if(!r) return; try{ await qSetStatus(r,s.value); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; } });
 }
 
 const PO_STEPS=[['to_order','To order'],['ordered','Ordered'],['awaiting_delivery','Awaiting delivery'],['received','Received'],['awaiting_fitting','Awaiting fitting'],['fitted','Fitted / done']];
@@ -2697,6 +2970,39 @@ async function deleteReport(id){
 
 // ---------- money: what's been done, what's been billed, what's still to invoice ----------
 let moneyData=null, moneyBusy=false, moneyAll=false, moneyQ='';
+// ---------- Insights: repeat faults, breakdown hot-spots, customers (admin only) ----------
+async function viewInsights(){
+  const el=$('v-insights');
+  if(!moneyData&&!moneyBusy){ moneyBusy=true; el.innerHTML='<div class="card"><p class="mute">Working out the figures…</p></div>'; try{ moneyData=await getAll('js_final_totals','select=job_id,total,note,updated_at'); }catch(e){ moneyData=[]; } moneyBusy=false; }
+  if(!moneyData){ return; }
+  const yearAgo=addDays(todayIso(),-365), clean=v=>String(v||'').trim().toLowerCase().replace(/[^a-z0-9]+/g,'');
+  const typeOf=r=>({SCISSOR:'Scissor lift',MEWP:'MEWP',JIB:'Jib / chain hoist',BLOCK:'Rope block',FORKLIFT:'Forklift',LIFTING_EQUIPMENT:'Lifting equipment',CRANE:'Crane'})[String(r&&r.data&&r.data.loler&&r.data.loler.equipmentType||'').toUpperCase()]||'';
+  // 1. the same item flagged (needs attention / urgent) on 2+ separate visits in the last 12 months
+  const eq=new Map();
+  D.reports.filter(r=>String(r.report_date||'')>=yearAgo&&(r.crane_no||r.id_no)).forEach(r=>{
+    const ek=nk(r.customer)+'|'+clean(r.crane_no||r.id_no); let e=eq.get(ek); if(!e){ e={cust:String(r.customer||'').trim(),name:String(r.crane_no||r.id_no).trim(),type:typeOf(r),items:new Map()}; eq.set(ek,e); }
+    ((r.data&&r.data.items)||[]).filter(i=>i&&(i.status==='ATTN'||i.status==='URGENT')&&i.label).forEach(i=>{ const ik=clean(i.group)+'|'+clean(i.label); let x=e.items.get(ik); if(!x){ x={group:i.group||'',label:i.label,dates:new Set(),note:'',lastDate:''}; e.items.set(ik,x); } x.dates.add(r.report_date); if(String(r.report_date)>=x.lastDate){ x.lastDate=String(r.report_date); x.note=i.note||x.note; } });
+  });
+  const repeats=[]; eq.forEach(e=>e.items.forEach(x=>{ if(x.dates.size>=2) repeats.push({cust:e.cust,name:e.name,type:e.type,group:x.group,label:x.label,n:x.dates.size,last:x.lastDate,note:x.note}); }));
+  repeats.sort((a,b)=>b.n-a.n||String(b.last).localeCompare(String(a.last)));
+  // 2. breakdown hot-spots
+  const bds=(D.breakdowns||[]).filter(b=>String(b.reported_on||'').slice(0,10)>=yearAgo);
+  const hot=new Map(); bds.forEach(b=>{ const k=nk(b.customer)+'|'+clean(b.crane_no); let h=hot.get(k); if(!h){ h={cust:b.customer,name:b.crane_no||'(not stated)',n:0,hrs:0,open:0,last:''}; hot.set(k,h); } h.n++; h.hrs+=Number(b.downtime_hours)||0; if(b.status!=='fixed') h.open++; if(String(b.reported_on)>h.last) h.last=String(b.reported_on).slice(0,10); });
+  const hotList=[...hot.values()].filter(h=>h.n>=2||h.open).sort((a,b)=>b.n-a.n||b.hrs-a.hrs).slice(0,15);
+  // 3. customers: work value vs call-outs and faults (last 12 months)
+  const ft={}; moneyData.forEach(t=>ft[t.job_id]=t);
+  const internal=n=>/^\s*key\s+engineering/i.test(String(n||''));
+  const cs=new Map(); const C=n=>{ const k=nk(n); if(!k) return null; if(!cs.has(k)) cs.set(k,{name:String(n).trim(),v:0,jobs:0,callouts:0,bd:0,hrs:0,rep:0}); return cs.get(k); };
+  (D.jobs||[]).forEach(j=>{ const d=j.data||{}; if(internal(d.customer)||!/complete/i.test(String(d.status||''))) return; const dt=String(d.date||j.updated_at||'').slice(0,10); if(dt<yearAgo) return; const c=C(d.customer); if(!c) return; const t=ft[j.id], v=t&&t.total!=null?+t.total:(+d.totalCost||0); c.v+=v; c.jobs++; if(/breakdown|call/i.test(String(d.type||''))) c.callouts++; });
+  bds.forEach(b=>{ const c=C(b.customer); if(c){ c.bd++; c.hrs+=Number(b.downtime_hours)||0; } });
+  repeats.forEach(r=>{ const c=C(r.cust); if(c) c.rep++; });
+  const custList=[...cs.values()].filter(c=>c.v||c.bd||c.rep).sort((a,b)=>b.v-a.v).slice(0,20);
+  const gbp=n=>'£'+Math.round(n).toLocaleString('en-GB');
+  el.innerHTML=`<div class="card"><h2>Insights <span class="mute small">last 12 months · office only</span></h2><p class="mute small" style="margin:0">Built from your reports, breakdown log and job sheet totals. Nothing here is shown to customers.</p></div>
+  <div class="card"><h2>🔁 Repeat faults <span class="mute small">${repeats.length} items flagged on 2+ visits</span></h2>${repeats.length?`<div class="wrap"><table><tr><th>Customer</th><th>Equipment</th><th>Item</th><th class="r">Visits</th><th>Last</th><th>Latest note</th></tr>${repeats.slice(0,30).map(r=>`<tr><td>${esc(r.cust)}</td><td>${esc(r.name)}${r.type?'<div class="small mute">'+esc(r.type)+'</div>':''}</td><td>${esc(r.group)} – ${esc(r.label)}</td><td class="r"><span class="pill ${r.n>=3?'red':'amber'}">${r.n}×</span></td><td>${uk(String(r.last).slice(0,10))}</td><td class="small">${esc(String(r.note||'').slice(0,120))}</td></tr>`).join('')}</table></div><p class="mute small" style="margin:8px 0 0">Same item marked "requires attention" or "urgent" on separate visits: a sign the repair has not been done or is not holding. Good ones to quote.</p>`:'<span class="mute">No repeat faults found.</span>'}</div>
+  <div class="card"><h2>🛑 Breakdown hot-spots <span class="mute small">${bds.length} logged</span></h2>${hotList.length?`<div class="wrap"><table><tr><th>Customer</th><th>Equipment</th><th class="r">Breakdowns</th><th class="r">Hours down</th><th>Last</th><th></th></tr>${hotList.map(h=>`<tr><td>${esc(h.cust)}</td><td>${esc(h.name)}</td><td class="r"><b>${h.n}</b></td><td class="r">${h.hrs?esc(String(h.hrs)):'–'}</td><td>${h.last?uk(h.last):''}</td><td>${h.open?'<span class="pill red">'+h.open+' open</span>':''}</td></tr>`).join('')}</table></div>`:'<span class="mute">Nothing repeating yet. Keep logging breakdowns and this fills in.</span>'}</div>
+  <div class="card"><h2>👥 Customers: work vs trouble <span class="mute small">completed jobs, breakdowns and repeat faults</span></h2>${custList.length?`<div class="wrap"><table><tr><th>Customer</th><th class="r">Work done</th><th class="r">Jobs</th><th class="r">Call-outs</th><th class="r">Breakdowns</th><th class="r">Hours down</th><th class="r">Repeat faults</th></tr>${custList.map(c=>`<tr><td><b>${esc(c.name)}</b></td><td class="r">${gbp(c.v)}</td><td class="r">${c.jobs}</td><td class="r">${c.callouts||'–'}</td><td class="r">${c.bd||'–'}</td><td class="r">${c.hrs||'–'}</td><td class="r">${c.rep?'<span class="pill '+(c.rep>=3?'red':'amber')+'">'+c.rep+'</span>':'–'}</td></tr>`).join('')}</table></div><p class="mute small" style="margin:8px 0 0">Work done uses the final totals you typed on job sheets (or the estimate where there isn't one). Key Engineering's own jobs are left out.</p>`:'<span class="mute">Not enough data yet.</span>'}</div>`;
+}
 async function viewMoney(){
   const el=$('v-money');
   if(!moneyData&&!moneyBusy){ moneyBusy=true; el.innerHTML='<div class="card"><p class="mute">Working out the figures…</p></div>'; try{ moneyData=await getAll('js_final_totals','select=job_id,total,note,updated_at'); }catch(e){ moneyData=[]; } moneyBusy=false; }
@@ -2754,18 +3060,18 @@ async function viewMoney(){
   const mqi=$('mq'); if(mqi) mqi.oninput=()=>{ moneyQ=mqi.value; const p=mqi.selectionStart; viewMoney(); const n=$('mq'); if(n){ n.focus(); try{ n.setSelectionRange(p,p); }catch(e){} } };
 }
 // ---------- shell ----------
-const TABS=[['overview','Overview'],['today','Today'],['diary','Diary'],['notes','Notes'],['bookings','Bookings'],['week','Week by engineer'],['folders','Weekly folders'],['hols','Holidays'],['due','Due soon'],['repairs','Repairs'],['po','POs & quotes'],['customers','Customers'],['breakdowns','Breakdowns'],['register','Crane checks'],['ras','Risk assessments'],['lt','Load tests'],['portals','Portals'],['chat','Chat'],['fleet','Vans'],['money','Money'],['backups','Backups']];
+const TABS=[['overview','Overview'],['today','Today'],['diary','Diary'],['notes','Notes'],['bookings','Bookings'],['week','Week by engineer'],['folders','Weekly folders'],['hols','Holidays'],['due','Due soon'],['repairs','Repairs'],['po','POs & quotes'],['customers','Customers'],['breakdowns','Breakdowns'],['register','Crane checks'],['ras','Risk assessments'],['lt','Load tests'],['portals','Portals'],['chat','Chat'],['fleet','Vans'],['money','Money'],['insights','Insights'],['backups','Backups']];
 function render(){
   if(tab==='visits') tab='bookings';
-  if((tab==='portals'&&!portalSee())||((tab==='backups'||tab==='money')&&!portalOK())) tab='overview';
+  if((tab==='portals'&&!portalSee())||((tab==='backups'||tab==='money'||tab==='insights')&&!portalOK())) tab='overview';
   const due=dueList(), rep=repairsList();
   const badge={backups:(portalOK()&&backupStale())?'!':0, due:due.filter(d=>d.days<0).length, repairs:rep.open.length, po:D.pos.filter(p=>p.status==='pending'||(p.status==='approved'&&p.order_status==='to_order')).length+(D.quotes||[]).filter(q=>q.status==='new').length, notes:notesLate().length, bookings:D.bookings.filter(b=>b.status==='booked').length+D.visits.filter(v=>v.status==='new').length, folders:D.folders.filter(f=>!f.printed_at).length, hols:D.hol.reqs.filter(r=>r.status==='pending').length, fleet:D.fleet.filter(f=>fleetDays(f)<=30).length};
-  $('tabs').innerHTML=TABS.filter(([k])=>(k!=='portals'||portalSee())&&(k!=='backups'||portalOK())&&(k!=='money'||portalOK())).map(([k,l])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l}${badge[k]?`<span class="n ${k==='due'||k==='backups'||(k==='hols'&&holSummary().clashes.length)?'hot':''}">${badge[k]}</span>`:''}</button>`).join('');
+  $('tabs').innerHTML=TABS.filter(([k])=>(k!=='portals'||portalSee())&&(k!=='backups'||portalOK())&&(k!=='money'||portalOK())&&(k!=='insights'||portalOK())).map(([k,l])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l}${badge[k]?`<span class="n ${k==='due'||k==='backups'||(k==='hols'&&holSummary().clashes.length)?'hot':''}">${badge[k]}</span>`:''}</button>`).join('');
   $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;store.set('tab',tab);render();});
   TABS.forEach(([k])=>$('v-'+k).classList.toggle('hide',k!==tab));
   $('v-visits').classList.toggle('hide',!(tab==='bookings'&&portalOK()));
   if(tab==='bookings'&&portalOK()) viewVisits();
-  ({overview:viewOverview,today:viewToday,bookings:viewBookings,week:viewWeek,due:viewDue,repairs:viewRepairs,po:viewPo,ras:viewRas,lt:viewLt,folders:viewFolders,hols:viewHols,portals:viewPortals,chat:viewChat,fleet:viewFleet,customers:viewCustomers,register:viewRegister,diary:viewDiary,notes:viewNotes,backups:viewBackups,money:viewMoney,breakdowns:viewBreakdowns})[tab]();
+  ({overview:viewOverview,today:viewToday,bookings:viewBookings,week:viewWeek,due:viewDue,repairs:viewRepairs,po:viewPo,ras:viewRas,lt:viewLt,folders:viewFolders,hols:viewHols,portals:viewPortals,chat:viewChat,fleet:viewFleet,customers:viewCustomers,register:viewRegister,diary:viewDiary,notes:viewNotes,backups:viewBackups,money:viewMoney,insights:viewInsights,breakdowns:viewBreakdowns})[tab]();
 }
 async function refresh(){ $('refresh').disabled=true; try{ moneyData=null; await load(); render(); if(portalOK()) loadBackups().then(()=>render()); }catch(e){ if(!store.get('session')) showLogin(e.message); else $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; } finally{ $('refresh').disabled=false; } }
 function showLogin(m){ $('app').classList.add('hide'); $('login').classList.remove('hide'); $('loginErr').className='err'+(m?'':' hide'); $('loginErr').textContent=m||''; }
