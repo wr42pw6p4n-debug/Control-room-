@@ -95,6 +95,7 @@ td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
 #login button{width:100%;margin-top:10px;padding:12px}
 details summary{cursor:pointer;color:var(--accent-dark);font-weight:700}
 .hide{display:none!important}
+#alertBar{display:flex;flex-direction:column;gap:6px;margin:8px 0}.alrt{background:#c62828;color:#fff;border:0;border-radius:10px;padding:11px 14px;font-weight:700;text-align:left;cursor:pointer;font-size:14px;box-shadow:0 2px 8px rgba(198,40,40,.35)}.alrt u{margin-left:8px;font-weight:600;opacity:.9}.alrt-more{font-size:12px;opacity:.75;padding-left:4px}#alertToast{position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:120;background:#c62828;color:#fff;padding:12px 18px;border-radius:12px;font-weight:700;box-shadow:0 6px 24px rgba(0,0,0,.4);max-width:92vw}
 #v-portals.ro [data-pdocs],#v-portals.ro [data-pgive],#v-portals.ro [data-pnew],#v-portals.ro [data-prev],#v-portals.ro [data-pe],#v-portals.ro [data-pd],#v-portals.ro #pDetails{display:none!important}
 #wall{position:fixed;inset:0;z-index:100000;background:#0b1522;color:#fff;font-family:Arial,Helvetica,sans-serif;padding:2.2vw 3vw;overflow:auto}
 #wall .whead{display:flex;align-items:center;justify-content:space-between;gap:20px}#wall .wclock{font-size:7vw;font-weight:800;line-height:1}#wall .wdate{font-size:2.4vw;color:#9fb3c8}
@@ -217,6 +218,7 @@ tr.hsoon td{background:var(--ambbg)}
   </header>
   <nav id="tabs"></nav>
   <main>
+    <div id="alertBar" class="hide"></div>
     <div class="commandbar">
       <div class="command-search">
         <span class="search-icon">⌕</span>
@@ -317,7 +319,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-10.2';
+const APP_BUILD='2026-12-11.1';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -583,8 +585,10 @@ function viewToday(){
     sec('Purchase orders awaiting approval',d.pend.length,poBody)+
     sec('Completed since '+(new Date().getDay()===1?'Friday':'yesterday'),d.done.length,doneBody)+
     sec('Bookings waiting to be issued',D.bookings.filter(b=>b.status==='booked').length,(()=>{const bk=D.bookings.filter(b=>b.status==='booked');return bk.length?`<table><tr><th>Customer / site</th><th>Job</th><th>Wanted</th><th>Priority</th></tr>${bk.map(b=>`<tr><td>${esc(b.customer)}<div class="mute small">${esc(b.site||'')}</div></td><td>${esc(b.job_type||'')}<div class="mute small">${esc(b.description)}</div></td><td>${b.wanted_date?uk(b.wanted_date):''}</td><td>${b.priority==='Urgent'?'<span class="pill red">URGENT</span>':'Normal'}</td></tr>`).join('')}</table>`:none('No bookings waiting.');})())+
-    sec('Jobs in progress',d.prog.length,progBody);
+    sec('Jobs in progress',d.prog.length,progBody)+
+    phoneAlertsCard();
   if($('tVisits')) bindVisitButtons($('tVisits'));
+  if($('tPhone')){ bindPhoneCard(); if(phoneStatus===null) loadPhoneStatus(); }
   if($('tBd')){ bindBdClose($('tBd')); $('tBd').querySelectorAll('[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit)); }
   $('tPrint').onclick=()=>window.print();
   $('tCsv').onclick=()=>{
@@ -2269,9 +2273,9 @@ function openBreakdownsCard(){
   const open=(D.breakdowns||[]).filter(b=>b.status!=='fixed'); if(!open.length) return '';
   return `<div class="card" id="tBd" style="border-left:5px solid #c62828"><h2>🛑 Open breakdowns &amp; faults <span class="mute small">${open.length}</span></h2><div class="wrap"><table><tr><th>Reported</th><th>Customer</th><th>Equipment</th><th>Fault</th><th></th></tr>${open.map(b=>`<tr><td>${uk(String(b.reported_on).slice(0,10))}${b.created_by==='QR scan'?'<div class="small mute">QR scan</div>':''}</td><td><b>${esc(b.customer)}</b><div class="small mute">${esc(b.site||'')}</div></td><td>${esc(b.crane_no||'')}</td><td style="white-space:pre-wrap">${esc(b.fault)}</td><td style="white-space:nowrap">${canLog()?`<button class="primary" data-bdclose="${esc(b.id)}">✔ Close off</button> <button class="ghost" data-bdedit="${esc(b.id)}">Edit</button>`:''}</td></tr>`).join('')}</table></div></div>`;
 }
-function visitsCard(){
+function visitsCard(cid){
   const open=(D.visits||[]).filter(x=>x.status==='new'); if(!open.length||!portalOK()) return '';
-  return `<div class="card" id="tVisits" style="border-left:5px solid var(--accent,#f2b800)"><h2>📩 Customer visit requests waiting <span class="mute small">${open.length}</span></h2><div class="wrap"><table><tr><th>Sent</th><th>Customer</th><th>Equipment</th><th>Request</th><th></th></tr>${visitRowsHtml(open)}</table></div><p class="small mute" style="margin:8px 0 0">📅 Book it in puts it in Bookings, waiting to be issued. Mark handled just ticks it off.</p></div>`;
+  return `<div class="card" id="${cid||'tVisits'}" style="border-left:5px solid var(--accent,#f2b800)"><h2>📩 Customer visit requests waiting <span class="mute small">${open.length}</span></h2><div class="wrap"><table><tr><th>Sent</th><th>Customer</th><th>Equipment</th><th>Request</th><th></th></tr>${visitRowsHtml(open)}</table></div><p class="small mute" style="margin:8px 0 0">📅 Book it in puts it in Bookings, waiting to be issued. Mark handled just ticks it off.</p></div>`;
 }
 function viewVisits(){
   const open=D.visits.filter(x=>x.status==='new'), done=D.visits.filter(x=>x.status!=='new').slice(0,30);
@@ -2296,10 +2300,10 @@ function viewBreakdowns(){
   const per={}; all.forEach(b=>{ const k=(b.crane_no?b.crane_no+' - ':'')+b.customer; per[k]=(per[k]||0)+1; });
   const rep=Object.entries(per).filter(x=>x[1]>1).sort((a,b)=>b[1]-a[1]).slice(0,5);
   const q=nk(bdQ), shown=q?all.filter(b=>nk([b.customer,b.crane_no,b.site,b.fault,b.cause,b.action_taken,b.job_no].join(' ')).includes(q)):all;
-  $('v-breakdowns').innerHTML=`<div class="tiles"><div class="tile ${open?'red':'green'}"><b>${open}</b><span>Open breakdowns</span></div><div class="tile"><b>${thisYr}</b><span>Logged this year</span></div><div class="tile"><b>${all.length}</b><span>Logged in total</span></div></div>
+  $('v-breakdowns').innerHTML=visitsCard('bVisits')+`<div class="tiles"><div class="tile ${open?'red':'green'}"><b>${open}</b><span>Open breakdowns</span></div><div class="tile"><b>${thisYr}</b><span>Logged this year</span></div><div class="tile"><b>${all.length}</b><span>Logged in total</span></div></div>
   ${rep.length?`<div class="card"><h2>Cranes that keep breaking down</h2>${rep.map(([k,n])=>`<div>${esc(k)} <b>${n}</b> times</div>`).join('')}</div>`:''}
   <div class="card"><h2>Breakdown log ${canLog()?'<button id="bdAddAny" style="float:right">＋ Log a breakdown</button>':''}</h2><input id="bdQ" placeholder="Search customer, crane, fault…" value="${esc(bdQ)}" style="width:100%;margin:0 0 8px">${shown.length?bdTable(shown,true):'<p class="mute">Nothing logged yet. Press “Log a breakdown”.</p>'}</div>`;
-  $('v-breakdowns').querySelectorAll('[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit)); bindBdClose($('v-breakdowns'));
+  $('v-breakdowns').querySelectorAll('[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit)); bindBdClose($('v-breakdowns')); if($('bVisits')) bindVisitButtons($('bVisits'));
   if($('bdAddAny')) $('bdAddAny').onclick=()=>bdModal(null,'');
   const i=$('bdQ'); i.oninput=()=>{ bdQ=i.value; viewBreakdowns(); const n=$('bdQ'); n.focus(); n.setSelectionRange(n.value.length,n.value.length); };
 }
@@ -3060,18 +3064,90 @@ async function viewMoney(){
   const mqi=$('mq'); if(mqi) mqi.oninput=()=>{ moneyQ=mqi.value; const p=mqi.selectionStart; viewMoney(); const n=$('mq'); if(n){ n.focus(); try{ n.setSelectionRange(p,p); }catch(e){} } };
 }
 // ---------- shell ----------
+// ================= ALERTS YOU CAN'T MISS: red bar on every tab, tab badges, sound, title count, phone-alert check =================
+const ALERT_BASE_TITLE=document.title;
+let alertSeen=null;
+function alertItems(){
+  const a=[]; if(!portalOK()) return a;
+  const bdIds=new Set((D.breakdowns||[]).map(b=>b.id));
+  (D.visits||[]).filter(v=>v.status==='new'&&!(v.breakdown_id&&bdIds.has(v.breakdown_id))).forEach(v=>{
+    const fault=String(v.message||'').startsWith('\u{1F6D1}');
+    a.push({id:'v'+v.id,tab:fault?'breakdowns':'bookings',text:(fault?'🛑 Fault reported - ':'🔔 New customer request - ')+(v.customer||'')+(v.crane_no?' · '+v.crane_no:'')+': '+String(v.message||'').replace(/^\u{1F6D1}\s*/u,'').replace(/\s+/g,' ').trim().slice(0,90)});
+  });
+  (D.breakdowns||[]).filter(b=>b.status!=='fixed'&&String(b.reported_on||'')>=addDays(todayIso(),-14)).forEach(b=>{
+    a.push({id:'b'+b.id,tab:'breakdowns',text:'🛑 Open breakdown - '+(b.customer||'')+(b.crane_no?' · '+b.crane_no:'')+': '+String(b.fault||'').replace(/\s+/g,' ').trim().slice(0,90)});
+  });
+  (D.quotes||[]).filter(q=>q.status==='new').forEach(q=>{
+    a.push({id:'q'+q.id,tab:'po',text:'📝 New quote request - '+(q.customer||'')+(q.engineer_name?' (from '+q.engineer_name+')':'')+': '+String(q.description||'').replace(/\s+/g,' ').trim().slice(0,70)});
+  });
+  return a;
+}
+function alertBeep(){ try{ const C=window.AudioContext||window.webkitAudioContext; if(!C) return; const ac=new C(); if(ac.state==='suspended') ac.resume().catch(()=>{}); [0,0.22].forEach((t,i)=>{ const o=ac.createOscillator(), g=ac.createGain(); o.type='sine'; o.frequency.value=i?1046:784; g.gain.setValueAtTime(0.0001,ac.currentTime+t); g.gain.exponentialRampToValueAtTime(0.35,ac.currentTime+t+0.02); g.gain.exponentialRampToValueAtTime(0.0001,ac.currentTime+t+0.2); o.connect(g); g.connect(ac.destination); o.start(ac.currentTime+t); o.stop(ac.currentTime+t+0.22); }); setTimeout(()=>{ try{ ac.close(); }catch(e){} },1200); }catch(e){} }
+function alertNew(fresh){
+  alertBeep(); try{ navigator.vibrate&&navigator.vibrate([200,100,200]); }catch(e){}
+  let t=document.getElementById('alertToast'); if(t) t.remove(); t=document.createElement('div'); t.id='alertToast'; t.textContent=fresh.length===1?fresh[0].text:'🔔 '+fresh.length+' new items need you'; document.body.appendChild(t); setTimeout(()=>{ try{ t.remove(); }catch(e){} },9000);
+}
+function alertCheck(){
+  const bar=document.getElementById('alertBar'); if(!bar||!portalOK()) return;
+  const items=alertItems();
+  if(!items.length){ bar.className='hide'; bar.innerHTML=''; }
+  else{ bar.className=''; bar.innerHTML=items.slice(0,4).map(x=>`<button class="alrt" data-at="${x.tab}">${esc(x.text)} <u>Open</u></button>`).join('')+(items.length>4?`<span class="alrt-more">+ ${items.length-4} more - open the Today tab to see everything</span>`:'');
+    bar.querySelectorAll('[data-at]').forEach(b=>b.onclick=()=>{ tab=b.dataset.at; store.set('tab',tab); render(); window.scrollTo(0,0); }); }
+  const ids=items.map(x=>x.id);
+  if(alertSeen===null) alertSeen=new Set(ids);
+  else{ const fresh=items.filter(x=>!alertSeen.has(x.id)); ids.forEach(i=>alertSeen.add(i)); if(fresh.length) alertNew(fresh); }
+  document.title=(items.length?'('+items.length+') ':'')+ALERT_BASE_TITLE;
+  try{ if(navigator.setAppBadge){ (items.length?navigator.setAppBadge(items.length):navigator.clearAppBadge()).catch(()=>{}); } }catch(e){}
+}
+// light check every 30 seconds: anything new waiting? then do a full refresh (which raises the bar / sound)
+async function alertPoll(){
+  if(!portalOK()||document.hidden||!store.get('session')||!D.visits) return;
+  try{
+    const [v,q,b]=await Promise.all([
+      api('/rest/v1/visit_requests?status=eq.new&select=id').then(r=>r.json()),
+      api('/rest/v1/quote_requests?status=eq.new&select=id').then(r=>r.json()),
+      api('/rest/v1/breakdowns?status=neq.fixed&select=id').then(r=>r.json())]);
+    const known=new Set([...(D.visits||[]).filter(x=>x.status==='new').map(x=>x.id),...(D.quotes||[]).filter(x=>x.status==='new').map(x=>x.id),...(D.breakdowns||[]).filter(x=>x.status!=='fixed').map(x=>x.id)]);
+    if([...v,...q,...b].some(x=>!known.has(x.id))) await refresh();
+  }catch(e){}
+}
+// ---------- are the phones / iPads actually set up to get alerts? ----------
+let phoneStatus=null, phoneMsg='';
+function phoneAlertsCard(){
+  if(!portalOK()) return '';
+  const rows=phoneStatus||[]; const lt=x=>x?new Date(x).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'never';
+  const state=r=>!r.device?'<span style="color:#c62828"><b>❌ No phone or iPad registered</b> - they need to open Key App from the Home Screen and tap the 🔔 bell</span>':r.waiting>0&&r.last_collected?'<span style="color:#e65100"><b>⚠ Did not pick up the latest alert</b></span>':r.waiting>0?'<span class="mute">Has never picked up an alert - an old or switched-off device?</span>':!r.last_collected?'<span class="mute">No alert picked up yet</span>':'<span style="color:#2e7d32"><b>✅ Working</b></span>';
+  const people={}; rows.forEach(r=>{ const k=r.user_name; (people[k]=people[k]||[]); if(r.device) people[k].push(r); });
+  const bad=Object.values(people).some(ds=>!ds.length||(!ds.some(d=>d.waiting===0&&d.last_collected)&&ds.some(d=>d.waiting>0)));
+  return `<details class="card" id="tPhone"${bad?' open':''}><summary><b>🔔 Phone &amp; iPad alerts</b> <span class="mute small">${phoneStatus===null?'checking…':bad?'⚠ something needs attention':'all devices working'}</span></summary>
+   <div class="wrap">${phoneStatus===null?'<span class="mute">Checking…</span>':`<table><tr><th>Person</th><th>Device</th><th>Registered</th><th>Last alert picked up</th><th>Status</th></tr>${rows.map(r=>`<tr><td><b>${esc(r.user_name)}</b></td><td>${esc(r.device||'-')}</td><td>${r.added_at?uk(String(r.added_at).slice(0,10)):''}</td><td>${r.device?lt(r.last_collected):''}</td><td>${state(r)}</td></tr>`).join('')}</table>`}
+   <p style="margin:10px 0 4px"><button id="phTest">🔔 Send a test alert to my devices</button> <button id="phRecheck">Check again</button></p><div class="small" id="phMsg">${esc(phoneMsg)}</div>
+   <p class="small mute" style="margin:8px 0 0">iPhones and iPads only get alerts when Key App was added to the Home Screen (Share → Add to Home Screen), opened from that icon, the 🔔 bell tapped, and notifications allowed in Settings → Notifications → Key App. If a device shows ⚠, open Key App from its icon, tap the bell and switch alerts off and on again. This page also shows a red bar and plays a sound when something new arrives while it is open.</p></div></details>`;
+}
+async function loadPhoneStatus(){
+  if(!portalOK()) return;
+  try{ phoneStatus=await (await api('/rest/v1/rpc/push_device_status',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json(); }catch(e){ phoneStatus=[]; phoneMsg='Could not check the devices: '+(e.message||e); }
+  const el=document.getElementById('tPhone'); if(el){ const o=document.createElement('div'); o.innerHTML=phoneAlertsCard(); el.replaceWith(o.firstElementChild); bindPhoneCard(); }
+}
+function bindPhoneCard(){
+  const t=document.getElementById('phTest'), r=document.getElementById('phRecheck'), m=document.getElementById('phMsg'); if(!t) return;
+  if(r) r.onclick=()=>{ phoneStatus=null; phoneMsg=''; const el=document.getElementById('tPhone'); if(el){ const o=document.createElement('div'); o.innerHTML=phoneAlertsCard(); el.replaceWith(o.firstElementChild); bindPhoneCard(); } loadPhoneStatus(); };
+  t.onclick=async()=>{ t.disabled=true; m.textContent='Sending…'; try{ const res=await api('/functions/v1/push-send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'test'})}); const j=await res.json(); phoneMsg=j.devices?('Test sent to '+j.sent+' of '+j.devices+' of your devices'+(j.failed?' ('+j.failed+' could not be reached)':'')+'. It should appear in a few seconds - if it does not, that device needs the bell switched off and on again.'):'You have no phone or iPad registered. Open Key App from the Home Screen on it, tap the 🔔 bell, then try again.'; }catch(e){ phoneMsg='Could not send: '+(e.message||e); } m.textContent=phoneMsg; t.disabled=false; setTimeout(()=>{ phoneStatus=null; loadPhoneStatus(); },6000); };
+}
+
 const TABS=[['overview','Overview'],['today','Today'],['diary','Diary'],['notes','Notes'],['bookings','Bookings'],['week','Week by engineer'],['folders','Weekly folders'],['hols','Holidays'],['due','Due soon'],['repairs','Repairs'],['po','POs & quotes'],['customers','Customers'],['breakdowns','Breakdowns'],['register','Crane checks'],['ras','Risk assessments'],['lt','Load tests'],['portals','Portals'],['chat','Chat'],['fleet','Vans'],['money','Money'],['insights','Insights'],['backups','Backups']];
 function render(){
   if(tab==='visits') tab='bookings';
   if((tab==='portals'&&!portalSee())||((tab==='backups'||tab==='money'||tab==='insights')&&!portalOK())) tab='overview';
   const due=dueList(), rep=repairsList();
-  const badge={backups:(portalOK()&&backupStale())?'!':0, due:due.filter(d=>d.days<0).length, repairs:rep.open.length, po:D.pos.filter(p=>p.status==='pending'||(p.status==='approved'&&p.order_status==='to_order')).length+(D.quotes||[]).filter(q=>q.status==='new').length, notes:notesLate().length, bookings:D.bookings.filter(b=>b.status==='booked').length+D.visits.filter(v=>v.status==='new').length, folders:D.folders.filter(f=>!f.printed_at).length, hols:D.hol.reqs.filter(r=>r.status==='pending').length, fleet:D.fleet.filter(f=>fleetDays(f)<=30).length};
-  $('tabs').innerHTML=TABS.filter(([k])=>(k!=='portals'||portalSee())&&(k!=='backups'||portalOK())&&(k!=='money'||portalOK())&&(k!=='insights'||portalOK())).map(([k,l])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l}${badge[k]?`<span class="n ${k==='due'||k==='backups'||(k==='hols'&&holSummary().clashes.length)?'hot':''}">${badge[k]}</span>`:''}</button>`).join('');
+  const badge={backups:(portalOK()&&backupStale())?'!':0, due:due.filter(d=>d.days<0).length, repairs:rep.open.length, po:D.pos.filter(p=>p.status==='pending'||(p.status==='approved'&&p.order_status==='to_order')).length+(D.quotes||[]).filter(q=>q.status==='new').length, notes:notesLate().length, bookings:D.bookings.filter(b=>b.status==='booked').length+D.visits.filter(v=>v.status==='new').length, folders:D.folders.filter(f=>!f.printed_at).length, hols:D.hol.reqs.filter(r=>r.status==='pending').length, fleet:D.fleet.filter(f=>fleetDays(f)<=30).length, breakdowns:(D.breakdowns||[]).filter(b=>b.status!=='fixed').length+(portalOK()?(D.visits||[]).filter(v=>v.status==='new'&&!(v.breakdown_id&&(D.breakdowns||[]).some(b=>b.id===v.breakdown_id))).length:0)};
+  $('tabs').innerHTML=TABS.filter(([k])=>(k!=='portals'||portalSee())&&(k!=='backups'||portalOK())&&(k!=='money'||portalOK())&&(k!=='insights'||portalOK())).map(([k,l])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l}${badge[k]?`<span class="n ${k==='due'||k==='backups'||k==='breakdowns'||(k==='hols'&&holSummary().clashes.length)?'hot':''}">${badge[k]}</span>`:''}</button>`).join('');
   $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;store.set('tab',tab);render();});
   TABS.forEach(([k])=>$('v-'+k).classList.toggle('hide',k!==tab));
   $('v-visits').classList.toggle('hide',!(tab==='bookings'&&portalOK()));
   if(tab==='bookings'&&portalOK()) viewVisits();
   ({overview:viewOverview,today:viewToday,bookings:viewBookings,week:viewWeek,due:viewDue,repairs:viewRepairs,po:viewPo,ras:viewRas,lt:viewLt,folders:viewFolders,hols:viewHols,portals:viewPortals,chat:viewChat,fleet:viewFleet,customers:viewCustomers,register:viewRegister,diary:viewDiary,notes:viewNotes,backups:viewBackups,money:viewMoney,insights:viewInsights,breakdowns:viewBreakdowns})[tab]();
+  try{ alertCheck(); }catch(e){}
 }
 async function refresh(){ $('refresh').disabled=true; try{ moneyData=null; await load(); render(); if(portalOK()) loadBackups().then(()=>render()); }catch(e){ if(!store.get('session')) showLogin(e.message); else $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; } finally{ $('refresh').disabled=false; } }
 function showLogin(m){ $('app').classList.add('hide'); $('login').classList.remove('hide'); $('loginErr').className='err'+(m?'':' hide'); $('loginErr').textContent=m||''; }
@@ -3105,6 +3181,7 @@ $('switchWho').onclick=()=>askWho(true);
 $('globalSearch').addEventListener('keydown',e=>{if(e.key==='Escape'){$('globalSearch').value='';runGlobalSearch();}});
 $('controlStatus').textContent='Signed-in session · last refresh shown on dashboard';
 setInterval(()=>{ if(store.get('session') && !document.hidden) refresh(); }, 90*1000);
+setInterval(alertPoll, 30*1000);
 document.addEventListener('visibilitychange',()=>{ if(!document.hidden && store.get('session')) refresh(); });
 if(store.get('session')) showApp(); else showLogin('');
 </script>
