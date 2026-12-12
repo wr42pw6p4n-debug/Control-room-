@@ -320,7 +320,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-12.2';
+const APP_BUILD='2026-12-12.3';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -329,7 +329,7 @@ async function load(){
   const [jobs, reports, comps, pos, prof, mats, bks, people, phones, folders, hStaff, hBank, hAllow, hReqs, hApp, portals, custs, bhw, fleet, visits, pins, sph, trk, rateRows, regCfg, regChecks, diary, bkCust, notesRows, apprRows] = await Promise.all([
     getAll('js_docs','select=id,data,updated_at&kind=eq.job&deleted=eq.false').catch(e=>{problems.push('Job sheets: '+e.message); return null;}),
     getAll('reports','select=id,report_no,customer,crane_no,id_no,visit_type,report_date,engineer,next_due,site,data,updated_at&order=report_date.desc').catch(e=>{problems.push('Reports: '+e.message); return [];}),
-    getAll('completions','select=key,done_date,note,done_by_name,done_by_position,source,customer,verified_at,verified_by').catch(e=>{problems.push('Completions: '+e.message); return [];}),
+    getAll('completions','select=key,done_date,note,done_by_name,done_by_position,source,customer,verified_at,verified_by,photos').catch(e=>{problems.push('Completions: '+e.message); return [];}),
     getAll('po_requests','select=*&order=created_at.desc').catch(e=>{problems.push('Purchase orders: '+e.message); return [];}),
     api('/rest/v1/profiles?select=name,role&id=eq.'+encodeURIComponent((store.get('session')||{}).uid||'')).then(r=>r.json()).catch(()=>[]),
     getAll('office_materials','select=job_id,amount').catch(e=>{problems.push('Materials: '+e.message); return [];}),
@@ -983,7 +983,7 @@ function custSignList(){ return Object.values(D.comps||{}).filter(c=>c.source===
 function custSignCard(){
   const l=custSignList(); if(!l.length) return '';
   const pretty=k=>String(k).split('|').slice(1).join('|').replace(/__/g,' - ').replace(/_/g,' ');
-  return `<div class="card" style="border-left:5px solid var(--amber,#e08a1c)"><h2>🔧 Signed off by customer maintenance - please check <span class="mute small">${l.length}</span></h2><div class="mute small" style="margin-bottom:6px">The customer says these are fixed, so they are off the repairs list and the customer's portal. Check them at your next visit. Press Verified once you are happy, or Reopen to put it back on the list.</div><div class="wrap"><table><tr><th>Customer</th><th>Repair</th><th>Done by</th><th>Date</th><th></th></tr>${l.map(c=>`<tr><td>${esc(c.customer||'')}</td><td>${esc(pretty(c.key))}${c.note?`<div class="small mute">${esc(c.note)}</div>`:''}</td><td>${esc(c.done_by_name||'')}<div class="small mute">${esc(c.done_by_position||'')}</div></td><td>${uk(c.done_date)}</td><td style="white-space:nowrap"><button class="primary" data-verify="${esc(c.key)}">✔ Verified</button> <button data-reopen="${esc(c.key)}">Reopen</button></td></tr>`).join('')}</table></div></div>`;
+  return `<div class="card" style="border-left:5px solid var(--amber,#e08a1c)"><h2>🔧 Signed off by customer maintenance - please check <span class="mute small">${l.length}</span></h2><div class="mute small" style="margin-bottom:6px">The customer says these are fixed, so they are off the repairs list and the customer's portal. Check them at your next visit. Press Verified once you are happy, or Reopen to put it back on the list.</div><div class="wrap"><table><tr><th>Customer</th><th>Repair</th><th>Done by</th><th>Date</th><th></th></tr>${l.map(c=>`<tr><td>${esc(c.customer||'')}</td><td>${esc(pretty(c.key))}${c.note?`<div class="small mute">${esc(c.note)}</div>`:''}${Array.isArray(c.photos)&&c.photos.length?`<div class="csPh" data-ph='${esc(JSON.stringify(c.photos))}' style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px"><span class="mute small">📷 ${c.photos.length} photo${c.photos.length===1?'':'s'}…</span></div>`:''}</td><td>${esc(c.done_by_name||'')}<div class="small mute">${esc(c.done_by_position||'')}</div></td><td>${uk(c.done_date)}</td><td style="white-space:nowrap"><button class="primary" data-verify="${esc(c.key)}">✔ Verified</button> <button data-reopen="${esc(c.key)}">Reopen</button></td></tr>`).join('')}</table></div></div>`;
 }
 function viewRepairs(){
   const {open,done}=repairsList();
@@ -999,6 +999,18 @@ function viewRepairs(){
   $('v-repairs').innerHTML=`<div class="bar"><span class="mute small">Repairs to book in with customers</span><span class="sp"></span><button id="rCsv" ${open.length?'':'disabled'}>Download CSV</button><button id="rPrint">Print</button>${D.poAdmin?'<button id="rBook">Create bookings for outstanding repairs</button>':''}</div><div class="card"><h2>Repairs required <span class="mute small">${open.length} to book in</span></h2><div class="wrap">${open.length?`<table><tr><th></th><th>Customer</th><th>Equipment</th><th>Item</th><th>Engineer</th><th>Reported</th><th></th></tr>${grouped}</table>`:'<span class="mute">No outstanding repairs.</span>'}</div></div>
   <div class="card"><h2>Repaired in last 30 days <span class="mute small">${done.length}</span></h2><div class="wrap">${done.length?`<table><tr><th></th><th>Customer</th><th>Equipment</th><th>Item</th><th>Engineer</th><th>Reported</th><th></th></tr>${done.map(row).join('')}</table>`:'<span class="mute">None recorded.</span>'}</div></div>`;
   $('v-repairs').insertAdjacentHTML('afterbegin',apprPanel()+custSignCard()); bindAppr($('v-repairs'));
+  $('v-repairs').querySelectorAll('.csPh').forEach(async box=>{
+    let paths=[]; try{ paths=JSON.parse(box.dataset.ph||'[]'); }catch(e){}
+    box.textContent='';
+    for(const pth of paths){
+      try{
+        const r=await api('/storage/v1/object/sign/customer-docs/'+pth.split('/').map(encodeURIComponent).join('/'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expiresIn:3600})});
+        const j=await r.json(); const u=SB.url+'/storage/v1'+String(j.signedURL||j.signedUrl||'').replace(/^(?!\/)/,'/');
+        const a=document.createElement('a'); a.href=u; a.target='_blank'; a.rel='noopener';
+        const im=document.createElement('img'); im.src=u; im.alt='Photo evidence'; im.style.cssText='width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid var(--line)'; a.appendChild(im); box.appendChild(a);
+      }catch(e){ const sp=document.createElement('span'); sp.className='mute small'; sp.textContent='photo not available'; box.appendChild(sp); }
+    }
+  });
   $('v-repairs').querySelectorAll('button[data-verify]').forEach(b=>b.onclick=async()=>{
     b.disabled=true;
     try{ await api('/rest/v1/completions?key=eq.'+encodeURIComponent(b.dataset.verify),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({verified_at:new Date().toISOString(),verified_by:(typeof whoName==='function'&&whoName())||(D.profile&&D.profile.name)||'office'})}); await load(); render(); }
