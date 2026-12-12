@@ -257,6 +257,7 @@ tr.hsoon td{background:var(--ambbg)}
     <section id="v-money" class="hide"></section>
     <section id="v-insights" class="hide"></section>
     <section id="v-backups" class="hide"></section>
+    <section id="v-audit" class="hide"></section>
   <p id="buildTag" class="small mute" style="text-align:center;margin:24px 0 8px"></p>
 </main>
 </div>
@@ -319,7 +320,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-11.1';
+const APP_BUILD='2026-12-12.2';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -328,7 +329,7 @@ async function load(){
   const [jobs, reports, comps, pos, prof, mats, bks, people, phones, folders, hStaff, hBank, hAllow, hReqs, hApp, portals, custs, bhw, fleet, visits, pins, sph, trk, rateRows, regCfg, regChecks, diary, bkCust, notesRows, apprRows] = await Promise.all([
     getAll('js_docs','select=id,data,updated_at&kind=eq.job&deleted=eq.false').catch(e=>{problems.push('Job sheets: '+e.message); return null;}),
     getAll('reports','select=id,report_no,customer,crane_no,id_no,visit_type,report_date,engineer,next_due,site,data,updated_at&order=report_date.desc').catch(e=>{problems.push('Reports: '+e.message); return [];}),
-    getAll('completions','select=key,done_date,note').catch(e=>{problems.push('Completions: '+e.message); return [];}),
+    getAll('completions','select=key,done_date,note,done_by_name,done_by_position,source,customer,verified_at,verified_by').catch(e=>{problems.push('Completions: '+e.message); return [];}),
     getAll('po_requests','select=*&order=created_at.desc').catch(e=>{problems.push('Purchase orders: '+e.message); return [];}),
     api('/rest/v1/profiles?select=name,role&id=eq.'+encodeURIComponent((store.get('session')||{}).uid||'')).then(r=>r.json()).catch(()=>[]),
     getAll('office_materials','select=job_id,amount').catch(e=>{problems.push('Materials: '+e.message); return [];}),
@@ -574,7 +575,7 @@ function viewToday(){
   $('v-today').innerHTML=`<div class="bar"><b>${esc(dateLabel)}</b><span class="mute small">${over} overdue · ${d.due.length-over} due in 14 days · ${d.urgent.length} urgent repairs · ${d.pend.length} POs waiting · ${holSummary().offToday.length} off today</span><span class="sp"></span><button class="primary" id="tCsv">Download today's list</button><button id="tPrint">Print</button></div>`+
     visitsCard()+
     openBreakdownsCard()+
-    acceptedCard()+
+    acceptedCard()+quoteChaseCard()+
     offCard(14)+
     apprNewCard()+
     notesCard()+
@@ -588,6 +589,7 @@ function viewToday(){
     sec('Jobs in progress',d.prog.length,progBody)+
     phoneAlertsCard();
   if($('tVisits')) bindVisitButtons($('tVisits'));
+  try{ quoteChaseBind($('v-today')); }catch(e){}
   if($('tPhone')){ bindPhoneCard(); if(phoneStatus===null) loadPhoneStatus(); }
   if($('tBd')){ bindBdClose($('tBd')); $('tBd').querySelectorAll('[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit)); }
   $('tPrint').onclick=()=>window.print();
@@ -695,7 +697,8 @@ function viewBookings(){
   const cutoff=addDays(todayIso(),-7);
   const done=D.bookings.filter(b=>b.status==='done'&&(b.done_at||'').slice(0,10)>=cutoff);
   const sentTo=b=>{ const cu=String(b.customer||'').trim().toLowerCase(); const labs=((b.details&&b.details.items)||[]).map(i=>String(i.label||'')); return (D.appr||[]).find(a=>String(a.customer||'').trim().toLowerCase()===cu&&(a.items||[]).some(i=>labs.some(l=>l&&String(i.label||i.text||'').indexOf(l)>=0||String(i.key||'').indexOf(l.toLowerCase().replace(/[^a-z0-9]+/g,'_'))>=0))); };
-  const stPill=b=>{ if(b.job_type==='Repair'&&b.status==='booked'){ const a=sentTo(b); return a?(a.status==='answered'?'<span class="pill green">✉ Customer has answered</span>':'<span class="pill amber">✉ Emailed to customer - waiting for reply</span>'):'<span class="pill grey">Draft - NOT sent to customer yet</span>'; } return '<span class="pill '+(b.status==='done'||b.status==='accepted'?'green':b.status==='issued'?'amber':'grey')+'">'+(b.status==='accepted'?'✓ ACCEPTED'+(b.engineer_name?' by '+esc(b.engineer_name):''):b.status==='issued'?'ISSUED - not accepted yet':esc(b.status))+'</span>'; };
+  const hmTime=t=>t?new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}):'';
+  const stPill=b=>{ if(b.job_type==='Repair'&&b.status==='booked'){ const a=sentTo(b); return a?(a.status==='answered'?'<span class="pill green">✉ Customer has answered</span>':'<span class="pill amber">✉ Emailed to customer - waiting for reply</span>'):'<span class="pill grey">Draft - NOT sent to customer yet</span>'; } return '<span class="pill '+(b.status==='done'||b.status==='accepted'?'green':b.status==='issued'?'amber':'grey')+'">'+(b.status==='accepted'?(((b.details||{}).stage==='onsite')?'📍 ON SITE since '+hmTime((b.details.times||{}).onsite)+(b.engineer_name?' · '+esc(b.engineer_name):''):((b.details||{}).stage==='travelling')?'🚗 TRAVELLING since '+hmTime((b.details.times||{}).travelling)+(b.engineer_name?' · '+esc(b.engineer_name):''):'✓ ACCEPTED'+(b.engineer_name?' by '+esc(b.engineer_name):'')):b.status==='issued'?'ISSUED - not accepted yet':esc(b.status))+'</span>'; };
   const card=(b,mode)=>`<div style="border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:10px;background:var(--card)">
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between"><b>${esc(b.customer)}</b><span>${b.priority==='Urgent'?'<span class="pill red">URGENT</span> ':''}${stPill(b)}</span></div>
     <div class="mute small">${esc([b.site,b.job_type,b.wanted_date?'wanted '+uk(b.wanted_date):''].filter(Boolean).join(' · '))}${b.repair_key?' · <b>auto-created from a report</b>':''}</div>${b.status!=='done'&&allDone(b)?'<div style="margin:4px 0"><span class="pill green">✓ All repairs on this crane are marked done</span> <span class="mute small">- you can mark this booking done or cancel it</span></div>':''}
@@ -976,6 +979,12 @@ async function trackerHistory(id){
   catch(e){ m.querySelector('#thBody').innerHTML='<span class="err">'+esc(e.message)+'</span>'; }
 }
 
+function custSignList(){ return Object.values(D.comps||{}).filter(c=>c.source==='customer'&&!c.verified_at).sort((a,b)=>String(b.done_date||'').localeCompare(String(a.done_date||''))); }
+function custSignCard(){
+  const l=custSignList(); if(!l.length) return '';
+  const pretty=k=>String(k).split('|').slice(1).join('|').replace(/__/g,' - ').replace(/_/g,' ');
+  return `<div class="card" style="border-left:5px solid var(--amber,#e08a1c)"><h2>🔧 Signed off by customer maintenance - please check <span class="mute small">${l.length}</span></h2><div class="mute small" style="margin-bottom:6px">The customer says these are fixed, so they are off the repairs list and the customer's portal. Check them at your next visit. Press Verified once you are happy, or Reopen to put it back on the list.</div><div class="wrap"><table><tr><th>Customer</th><th>Repair</th><th>Done by</th><th>Date</th><th></th></tr>${l.map(c=>`<tr><td>${esc(c.customer||'')}</td><td>${esc(pretty(c.key))}${c.note?`<div class="small mute">${esc(c.note)}</div>`:''}</td><td>${esc(c.done_by_name||'')}<div class="small mute">${esc(c.done_by_position||'')}</div></td><td>${uk(c.done_date)}</td><td style="white-space:nowrap"><button class="primary" data-verify="${esc(c.key)}">✔ Verified</button> <button data-reopen="${esc(c.key)}">Reopen</button></td></tr>`).join('')}</table></div></div>`;
+}
 function viewRepairs(){
   const {open,done}=repairsList();
   const eqk=x=>[x.r.customer,x.r.crane_no,x.r.id_no].map(v=>String(v||'').trim().toLowerCase()).join('|');
@@ -985,11 +994,16 @@ function viewRepairs(){
   const grpHead=(k,xs)=>{ const f=xs[0], bk=bookingFor(k), urg=xs.some(x=>x.it.status==='URGENT');
     const st=bk?(bk.status==='booked'?'<span class="pill grey">📅 Draft in Bookings - not sent to customer yet</span>':bk.status==='issued'?'<span class="pill amber">Issued to '+esc(bk.engineer_name||'engineer')+'</span>':'<span class="pill green">Accepted by '+esc(bk.engineer_name||'engineer')+'</span>'):(D.poAdmin?'<button class="primary" data-bookeq="'+esc(k)+'">Add to Bookings (draft)</button>':'');
     return `<tr style="background:var(--bg)"><td colspan="7"><b>${esc(f.r.customer)}</b> · ${eqLabel(f.r)?'<span class="pill grey">'+esc(eqLabel(f.r))+'</span> ':''}${esc(f.r.crane_no||f.r.id_no||'?')}${f.r.crane_no&&f.r.id_no?' (ID '+esc(f.r.id_no)+')':''} · ${xs.length} item${xs.length>1?'s':''}${urg?' <span class="pill red">URGENT</span>':''} &nbsp; ${st}</td></tr>`; };
-  const row=x=>`<tr><td>${x.it.status==='URGENT'?'<span class="pill red">URGENT</span>':'<span class="pill amber">REQ ATTN</span>'}</td><td>${esc(x.r.customer)}<div class="mute small">${esc(x.r.site||'')}</div></td><td>${esc(x.r.crane_no||'')}</td><td>${esc(x.it.group)} – ${esc(x.it.label)}${x.it.note?`<div class="small mute">${esc(x.it.note)}</div>`:''}${apprTag(x)}</td><td>${esc(x.eng)}</td><td>${uk(x.r.report_date)}</td><td style="white-space:nowrap">${x.comp?'<span class="mute small">Done '+uk(x.comp.done_date)+(x.comp.note?' - '+esc(x.comp.note):'')+'</span><br><button data-reopen="'+esc(x.key)+'">Reopen</button>':'<button class="primary" data-done="'+esc(x.key)+'">Mark done</button>'}</td></tr>`;
+  const row=x=>`<tr><td>${x.it.status==='URGENT'?'<span class="pill red">URGENT</span>':'<span class="pill amber">REQ ATTN</span>'}</td><td>${esc(x.r.customer)}<div class="mute small">${esc(x.r.site||'')}</div></td><td>${esc(x.r.crane_no||'')}</td><td>${esc(x.it.group)} – ${esc(x.it.label)}${x.it.note?`<div class="small mute">${esc(x.it.note)}</div>`:''}${apprTag(x)}</td><td>${esc(x.eng)}</td><td>${uk(x.r.report_date)}</td><td style="white-space:nowrap">${x.comp?'<span class="mute small">Done '+uk(x.comp.done_date)+(x.comp.source==='customer'?' by '+esc(x.comp.done_by_name||'customer')+(x.comp.done_by_position?' ('+esc(x.comp.done_by_position)+')':'')+(x.comp.verified_at?' · checked':' · customer sign-off, not checked'):'')+(x.comp.note?' - '+esc(x.comp.note):'')+'</span><br><button data-reopen="'+esc(x.key)+'">Reopen</button>':'<button class="primary" data-done="'+esc(x.key)+'">Mark done</button>'}</td></tr>`;
   const grouped=[...groups.entries()].sort((a,b)=>(b[1].some(x=>x.it.status==='URGENT')-a[1].some(x=>x.it.status==='URGENT'))||String(a[1][0].r.customer).localeCompare(String(b[1][0].r.customer))).map(([k,xs])=>grpHead(k,xs)+xs.map(row).join('')).join('');
   $('v-repairs').innerHTML=`<div class="bar"><span class="mute small">Repairs to book in with customers</span><span class="sp"></span><button id="rCsv" ${open.length?'':'disabled'}>Download CSV</button><button id="rPrint">Print</button>${D.poAdmin?'<button id="rBook">Create bookings for outstanding repairs</button>':''}</div><div class="card"><h2>Repairs required <span class="mute small">${open.length} to book in</span></h2><div class="wrap">${open.length?`<table><tr><th></th><th>Customer</th><th>Equipment</th><th>Item</th><th>Engineer</th><th>Reported</th><th></th></tr>${grouped}</table>`:'<span class="mute">No outstanding repairs.</span>'}</div></div>
   <div class="card"><h2>Repaired in last 30 days <span class="mute small">${done.length}</span></h2><div class="wrap">${done.length?`<table><tr><th></th><th>Customer</th><th>Equipment</th><th>Item</th><th>Engineer</th><th>Reported</th><th></th></tr>${done.map(row).join('')}</table>`:'<span class="mute">None recorded.</span>'}</div></div>`;
-  $('v-repairs').insertAdjacentHTML('afterbegin',apprPanel()); bindAppr($('v-repairs'));
+  $('v-repairs').insertAdjacentHTML('afterbegin',apprPanel()+custSignCard()); bindAppr($('v-repairs'));
+  $('v-repairs').querySelectorAll('button[data-verify]').forEach(b=>b.onclick=async()=>{
+    b.disabled=true;
+    try{ await api('/rest/v1/completions?key=eq.'+encodeURIComponent(b.dataset.verify),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({verified_at:new Date().toISOString(),verified_by:(typeof whoName==='function'&&whoName())||(D.profile&&D.profile.name)||'office'})}); await load(); render(); }
+    catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; }
+  });
   $('rCsv').onclick=()=>csvDownload('repairs_'+todayIso()+'.csv',['Priority','Customer','Site','Crane','Group','Item','Note','Engineer','Reported'],open.map(x=>[x.it.status==='URGENT'?'Urgent':'Req attn',x.r.customer,x.r.site,x.r.crane_no,x.it.group,x.it.label,x.it.note,x.eng,uk(x.r.report_date)]));
   $('rPrint').onclick=()=>window.print();
   const hdr={'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'};
@@ -2262,6 +2276,34 @@ function bindVisitButtons(root){
   root.querySelectorAll('button[data-vb]').forEach(b=>b.onclick=async()=>{ b.disabled=true; b.textContent='Booking…'; try{ await visitToBooking(b.dataset.vb); await load(); render(); $('msg').innerHTML='<div class="note">Added to Bookings → Waiting to be issued. Open the Bookings tab to give it a date and issue it to an engineer.</div>'; window.scrollTo({top:0,behavior:'smooth'}); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; b.textContent='📅 Book it in'; } });
   root.querySelectorAll('button[data-vh]').forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ await api('/rest/v1/visit_requests?id=eq.'+encodeURIComponent(b.dataset.vh),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({status:'handled',handled_by:(store.get('session')||{}).uid})}); await load(); render(); }catch(e){ $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; b.disabled=false; } });
 }
+
+// ---------- quotes with no answer after 7 days ----------
+let qcLoading=false;
+function quoteChaseList(){
+  const pq={}; (D.portalQuotes||[]).forEach(x=>pq[x.id]=x);
+  return (D.quoteDocs||[]).filter(d=>{
+    if(d.status!=='issued') return false;
+    const p=pq[d.portal_quote_id]; if(p&&p.decided_at) return false;
+    const sent=new Date(d.issued_at||d.updated_at||d.created_at).getTime(); if(!sent||Date.now()-sent<7*864e5) return false;
+    const ch=d.data&&d.data.chasedAt; if(ch&&Date.now()-new Date(ch).getTime()<7*864e5) return false;
+    return true; }).map(d=>({d,days:Math.floor((Date.now()-new Date(d.issued_at||d.updated_at||d.created_at).getTime())/864e5)})).sort((a,b)=>b.days-a.days);
+}
+function quoteChaseCard(){
+  if(!portalOK()) return '';
+  if(D.quoteDocs===undefined&&!qcLoading){ qcLoading=true; loadQuoteDocs().then(()=>{ qcLoading=false; if(tab==='today') render(); }).catch(()=>{ qcLoading=false; D.quoteDocs=[]; }); return ''; }
+  const l=quoteChaseList(); if(!l.length) return '';
+  const gbp=n=>'£'+(+n||0).toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2});
+  return `<div class="card" style="border-left:5px solid #e0a800"><h2>⏳ Quotes with no answer <span class="mute small">${l.length} over 7 days</span></h2>
+  ${l.map((x,i)=>`<div class="row" style="padding:6px 0;border-top:1px solid var(--line)"><div><b>${esc(x.d.ref||'Quote')}</b> · ${esc(x.d.customer||'')} · ${esc(gbp(x.d.total))}<div class="mute small">Sent ${x.days} days ago, not answered yet</div></div><span class="sp"></span><button data-qcm="${i}">✉ Nudge</button> <button data-qcd="${i}">Chased ✓</button></div>`).join('')}</div>`;
+}
+function quoteChaseBind(root){
+  const l=quoteChaseList();
+  root.querySelectorAll('button[data-qcm]').forEach(b=>b.onclick=()=>{ const x=l[+b.dataset.qcm]; if(!x) return; const d=x.d, to=((d.data&&(d.data.email||d.data.contactEmail))||'').trim();
+    const subj='Quotation '+(d.ref||'')+' - Key Engineering', body='Hello,\n\nJust a quick follow-up on our quotation '+(d.ref||'')+(d.customer?' for '+d.customer:'')+', sent '+x.days+' days ago. If you have any questions or would like us to adjust anything, just let us know. You can approve it from your customer portal, or reply to this email.\n\nKind regards\nKey Engineering (Chesterfield) Ltd';
+    location.href='mailto:'+to+'?subject='+encodeURIComponent(subj)+'&body='+encodeURIComponent(body); });
+  root.querySelectorAll('button[data-qcd]').forEach(b=>b.onclick=async()=>{ const x=l[+b.dataset.qcd]; if(!x) return; b.disabled=true;
+    try{ const data=Object.assign({},x.d.data||{},{chasedAt:new Date().toISOString()}); await api('/rest/v1/quote_docs?id=eq.'+encodeURIComponent(x.d.id),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({data})}); x.d.data=data; render(); }catch(e){ b.disabled=false; alert('Could not save: '+e.message); } });
+}
 function acceptedCard(){
   const cut=Date.now()-3*864e5, acc=D.bookings.filter(b=>b.status==='accepted'&&b.accepted_at&&new Date(b.accepted_at).getTime()>=cut).sort((a,b)=>String(b.accepted_at).localeCompare(String(a.accepted_at)));
   const notYet=D.bookings.filter(b=>b.status==='issued'&&b.issued_at&&Date.now()-new Date(b.issued_at).getTime()>864e5);
@@ -2449,12 +2491,53 @@ async function loadBackups(){
 }
 const bkTime = n => { const m=/backup-(\d{4})-(\d{2})-(\d{2})-(\d{2})-(\d{2})/.exec(n); return m?new Date(Date.UTC(+m[1],+m[2]-1,+m[3],+m[4],+m[5])):null; };
 function backupStale(){ if(!Array.isArray(D.backups)) return false; const t=D.backups.length?bkTime(D.backups[0].name):null; return !t||(Date.now()-t.getTime())>9*864e5; }
+
+let auditRows=null, auditBusy=false;
+async function viewAudit(){
+  const el=$('v-audit');
+  if(!auditRows&&!auditBusy){ auditBusy=true; el.innerHTML='<div class="card"><p class="mute">Loading the change log…</p></div>';
+    try{ auditRows=await getAll('audit_log','select=id,at,table_name,ref,action,who_name,old_data&order=at.desc&limit=500'); }catch(e){ el.innerHTML='<div class="card"><p class="err">Could not load the change log: '+esc(e.message)+'</p></div>'; auditBusy=false; return; }
+    auditBusy=false; }
+  if(!auditRows) return;
+  const lab={UPDATE:'Edited',DELETE:'Deleted',BLOCKED_EDIT:'Edit blocked (report is locked)'};
+  const rows=auditRows.map(r=>{ const o=r.old_data||{}, d=new Date(r.at);
+    return `<tr><td>${esc(d.toLocaleDateString('en-GB'))} ${esc(d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}))}</td><td>${esc(r.who_name||'unknown')}</td><td>${esc(lab[r.action]||r.action)}</td><td>${r.table_name==='load_certs'?'Load test':'Report'}</td><td>${esc(r.ref||'')}</td><td>${esc(o.customer||'')}</td><td>${esc(o.crane_no||o.equip||'')}</td></tr>`; }).join('');
+  el.innerHTML=`<div class="card"><h2 style="margin-top:0">Change log</h2><p class="mute small">Every time a report or load test certificate is edited or deleted, the previous copy is kept. Latest 500 changes. Reports that are signed and issued are locked; an edit by anyone except an admin is blocked and shown here.</p>
+  <div style="overflow:auto"><table><thead><tr><th>When</th><th>Who</th><th>What</th><th>Type</th><th>Ref</th><th>Customer</th><th>Equipment</th></tr></thead><tbody>${rows||'<tr><td colspan="7" class="mute">Nothing has been changed yet.</td></tr>'}</tbody></table></div>
+  <p><button id="auditRef">↻ Refresh</button></p></div>`;
+  $('auditRef').onclick=()=>{ auditRows=null; viewAudit(); };
+}
+
+function restorePanel(){
+  const host=$('v-backups'); if(!host||!Array.isArray(D.backups)||!D.backups.length) return;
+  const old=$('rsCard'); if(old) old.remove();
+  const labs={reports:'Reports (service / inspection / LOLER)',load_certs:'Load test certificates',customers:'Customers',js_docs:'Job sheets',risk_assessments:'Risk assessments',breakdowns:'Breakdowns',lifting_equipment:'Lifting equipment register',quote_docs:'Quotations'};
+  const card=document.createElement('div'); card.className='card'; card.id='rsCard';
+  card.innerHTML=`<h2>Get one record back</h2><p class="mute small" style="margin-top:0">Deleted or spoiled something by mistake? Pick a backup from before it happened, search for the record, and restore just that one. Nothing else is touched, and the copy it replaces is kept in the Change log.</p>
+  <p><select id="rsFile">${D.backups.map(f=>{const t=bkTime(f.name);return `<option value="${esc(f.name)}">${t?esc(t.toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short'})):esc(f.name)}</option>`;}).join('')}</select>
+  <select id="rsTable">${Object.entries(labs).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('')}</select></p>
+  <p><input id="rsQ" placeholder="Search: customer, report number, crane number…" style="width:100%;max-width:420px"> <button class="primary" id="rsGo">Find</button></p><div id="rsOut"></div>`;
+  host.appendChild(card);
+  const call=async body=>{ const r=await api('/functions/v1/restore',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); const j=await r.json().catch(()=>({})); if(!r.ok) throw new Error(j.error||('Failed ('+r.status+')')); return j; };
+  const find=async()=>{
+    const out=$('rsOut'), q=$('rsQ').value.trim(); if(!q){ out.innerHTML='<p class="mute small">Type something to search for.</p>'; return; }
+    out.innerHTML='<p class="mute">Searching the backup…</p>';
+    try{
+      const j=await call({action:'find',file:$('rsFile').value,table:$('rsTable').value,q});
+      const st={missing:'<b style="color:#c62828">Missing now</b>',changed:'Different now',same:'<span class="mute">Same as now</span>'};
+      out.innerHTML=j.results.length?`<table><tr><th>Record</th><th>Now</th><th></th></tr>${j.results.map((r,i)=>`<tr><td>${esc(r.label)}</td><td>${st[r.state]}</td><td>${r.state==='same'?'':`<button data-rs="${i}">Restore</button>`}</td></tr>`).join('')}</table>${j.results.length>=40?'<p class="mute small">Showing the first 40. Search for something more specific to narrow it down.</p>':''}`:'<p class="mute">Nothing in that backup matches.</p>';
+      out.querySelectorAll('button[data-rs]').forEach(b=>b.onclick=async()=>{ const r=j.results[+b.dataset.rs]; if(!confirm('Restore "'+r.label+'" from this backup?'+(r.state==='changed'?'\n\nThe current version will be replaced (a copy is kept in the Change log).':''))) return; b.disabled=true; b.textContent='Restoring…';
+        try{ const x=await call({action:'restore',file:$('rsFile').value,table:$('rsTable').value,key:r.key}); b.textContent='Restored ✓'; auditRows=null; }catch(e){ b.disabled=false; b.textContent='Restore'; alert(e.message); } });
+    }catch(e){ out.innerHTML='<p class="err">'+esc(e.message)+'</p>'; }
+  };
+  $('rsGo').onclick=find; $('rsQ').onkeydown=e=>{ if(e.key==='Enter') find(); };
+}
 function viewBackups(){
   const draw=(note)=>{
     const list=D.backups, stale=backupStale();
     const rows=Array.isArray(list)?list.map(f=>{ const t=bkTime(f.name), mb=f.metadata&&f.metadata.size?(f.metadata.size/1048576).toFixed(1)+' MB':''; return `<tr><td>${t?esc(t.toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:'Europe/London'})):esc(f.name)}</td><td>${mb}</td><td class="r"><button data-bk="${esc(f.name)}">Download</button></td></tr>`; }).join(''):'';
     $('v-backups').innerHTML=`<div class="card"><h2>Backups</h2>
-      <p style="margin:0 0 10px">Every Sunday at 3am a full copy of your office data is saved automatically (jobs, reports, customers, PINs, holidays, bookings, purchase orders, chat and more). The latest 12 are kept. Only office admins can see or download them.</p>
+      <p style="margin:0 0 10px">Every night at 3am a full copy of your office data is saved automatically (jobs, reports, customers, PINs, holidays, bookings, purchase orders, chat and more). The latest 30 are kept. Only office admins can see or download them.</p>
       ${Array.isArray(list)&&stale?'<div class="err">The newest backup is more than 9 days old (or there is none). Press “Back up now” and tell Claude if this keeps happening.</div>':''}
       ${D.backupErr?`<div class="err">${esc(D.backupErr)}</div>`:''}
       ${note?`<div class="note">${esc(note)}</div>`:''}
@@ -2463,6 +2546,7 @@ function viewBackups(){
     <div class="card wrap"><h2>Saved backups <span class="mute small">${Array.isArray(list)?list.length:''}</span></h2>${Array.isArray(list)?(list.length?`<table><tr><th>Taken</th><th>Size</th><th></th></tr>${rows}</table>`:'<span class="mute">None yet.</span>'):'<span class="mute">Loading…</span>'}</div>`;
     $('bkNow').onclick=async()=>{ $('bkNow').disabled=true; $('bkNow').textContent='Backing up…'; try{ const j=await (await api('/functions/v1/backup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).json(); await loadBackups(); draw(j.ok?'Backup saved ('+(j.bytes/1048576).toFixed(1)+' MB).':(j.error||'Backup did not finish.')); }catch(err){ draw('Backup failed: '+err.message); } };
     $('v-backups').querySelectorAll('button[data-bk]').forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ const j=await (await api('/storage/v1/object/sign/backups/'+encodeURIComponent(b.dataset.bk),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expiresIn:300})})).json(); const a=document.createElement('a'); a.href=SB.url+'/storage/v1'+j.signedURL; a.download=b.dataset.bk; document.body.appendChild(a); a.click(); a.remove(); }catch(err){ draw('Could not download: '+err.message); } b.disabled=false; });
+    try{ restorePanel(); }catch(e){}
   };
   draw();
   if(!D.backupsLoading){ D.backupsLoading=true; loadBackups().then(()=>{ D.backupsLoading=false; if(tab==='backups') draw(); }); }
@@ -2928,6 +3012,8 @@ const isSharedLogin = () => !!(D.profile && D.profile.name==='keyengineeringstaf
 const TRUSTED_DELETE = ['jordan','ashleigh'];
 const whoName = () => { const w=store.get('whoami'); return (w&&w.day===todayIso()&&w.name)?w.name:''; };
 const portalSee = () => portalOK() || (isSharedLogin() && TRUSTED_DELETE.includes(whoName().toLowerCase()));
+const HIDE_FOR_STAFF = ['bookings','week','folders','money','insights','backups','audit'];   // Jordan & Ashleigh (shared staff login) don't see these
+const staffHidden = k => isSharedLogin() && !portalOK() && HIDE_FOR_STAFF.includes(k);
 const canDeleteReport = () => portalOK() || (isSharedLogin() && TRUSTED_DELETE.includes(whoName().toLowerCase()));
 function paintWho(){
   const el=$('who'), sw=$('switchWho'); if(!el) return;
@@ -3002,10 +3088,19 @@ async function viewInsights(){
   repeats.forEach(r=>{ const c=C(r.cust); if(c) c.rep++; });
   const custList=[...cs.values()].filter(c=>c.v||c.bd||c.rep).sort((a,b)=>b.v-a.v).slice(0,20);
   const gbp=n=>'£'+Math.round(n).toLocaleString('en-GB');
+  if(D.pqLines===undefined){ D.pqLines=await getAll('portal_quotes','select=customer,lines,status,total').catch(()=>[]); }
+  // 4. crane history & cost: visits, faults flagged, breakdowns and quoted repair value per crane (last 12 months)
+  const cr=new Map(); const CR=(cust,name)=>{ const k=nk(cust)+'|'+clean(name); if(!clean(name)) return null; let e=cr.get(k); if(!e){ e={cust:String(cust||'').trim(),name:String(name).trim(),visits:0,flags:0,bd:0,hrs:0,quoted:0,last:''}; cr.set(k,e); } return e; };
+  D.reports.filter(r=>String(r.report_date||'')>=yearAgo).forEach(r=>{ const e=CR(r.customer,r.crane_no||r.id_no); if(!e) return; e.visits++; if(String(r.report_date)>e.last) e.last=String(r.report_date); e.flags+=((r.data&&r.data.items)||[]).filter(i=>i&&(i.status==='ATTN'||i.status==='URGENT')).length; });
+  bds.forEach(b=>{ const e=CR(b.customer,b.crane_no); if(e){ e.bd++; e.hrs+=Number(b.downtime_hours)||0; } });
+  (D.pqLines||[]).filter(q=>q.status!=='declined'&&q.status!=='draft').forEach(q=>(Array.isArray(q.lines)?q.lines:[]).forEach(l=>{ const e=CR(q.customer,l.crane); if(e) e.quoted+=Number(l.price)||0; }));
+  const craneList=[...cr.values()].filter(e=>e.bd||e.quoted||e.flags>=3).sort((a,b)=>(b.quoted+b.bd*500+b.flags*50)-(a.quoted+a.bd*500+a.flags*50)).slice(0,20);
+  const craneCard=`<div class="card"><h2>🏗 Crane history &amp; cost <span class="mute small">${craneList.length} cranes costing the most attention</span></h2>${craneList.length?`<div class="wrap"><table><tr><th>Customer</th><th>Equipment</th><th class="r">Visits</th><th class="r">Faults flagged</th><th class="r">Breakdowns</th><th class="r">Downtime h</th><th class="r">Repairs quoted</th><th>Last visit</th></tr>${craneList.map(e=>`<tr><td>${esc(e.cust)}</td><td>${esc(e.name)}</td><td class="r">${e.visits}</td><td class="r">${e.flags}</td><td class="r">${e.bd}</td><td class="r">${e.hrs||''}</td><td class="r">${e.quoted?gbp(e.quoted):''}</td><td>${e.last?uk(e.last):''}</td></tr>`).join('')}</table></div><p class="mute small" style="margin-bottom:0">Repairs quoted only counts quotes made from the repairs list in the Key App, so it fills up as you use that. Helps show a customer when a crane is costing more to keep going than to replace.</p>`:'<p class="mute">Nothing to show yet.</p>'}</div>`;
   el.innerHTML=`<div class="card"><h2>Insights <span class="mute small">last 12 months · office only</span></h2><p class="mute small" style="margin:0">Built from your reports, breakdown log and job sheet totals. Nothing here is shown to customers.</p></div>
   <div class="card"><h2>🔁 Repeat faults <span class="mute small">${repeats.length} items flagged on 2+ visits</span></h2>${repeats.length?`<div class="wrap"><table><tr><th>Customer</th><th>Equipment</th><th>Item</th><th class="r">Visits</th><th>Last</th><th>Latest note</th></tr>${repeats.slice(0,30).map(r=>`<tr><td>${esc(r.cust)}</td><td>${esc(r.name)}${r.type?'<div class="small mute">'+esc(r.type)+'</div>':''}</td><td>${esc(r.group)} – ${esc(r.label)}</td><td class="r"><span class="pill ${r.n>=3?'red':'amber'}">${r.n}×</span></td><td>${uk(String(r.last).slice(0,10))}</td><td class="small">${esc(String(r.note||'').slice(0,120))}</td></tr>`).join('')}</table></div><p class="mute small" style="margin:8px 0 0">Same item marked "requires attention" or "urgent" on separate visits: a sign the repair has not been done or is not holding. Good ones to quote.</p>`:'<span class="mute">No repeat faults found.</span>'}</div>
   <div class="card"><h2>🛑 Breakdown hot-spots <span class="mute small">${bds.length} logged</span></h2>${hotList.length?`<div class="wrap"><table><tr><th>Customer</th><th>Equipment</th><th class="r">Breakdowns</th><th class="r">Hours down</th><th>Last</th><th></th></tr>${hotList.map(h=>`<tr><td>${esc(h.cust)}</td><td>${esc(h.name)}</td><td class="r"><b>${h.n}</b></td><td class="r">${h.hrs?esc(String(h.hrs)):'–'}</td><td>${h.last?uk(h.last):''}</td><td>${h.open?'<span class="pill red">'+h.open+' open</span>':''}</td></tr>`).join('')}</table></div>`:'<span class="mute">Nothing repeating yet. Keep logging breakdowns and this fills in.</span>'}</div>
   <div class="card"><h2>👥 Customers: work vs trouble <span class="mute small">completed jobs, breakdowns and repeat faults</span></h2>${custList.length?`<div class="wrap"><table><tr><th>Customer</th><th class="r">Work done</th><th class="r">Jobs</th><th class="r">Call-outs</th><th class="r">Breakdowns</th><th class="r">Hours down</th><th class="r">Repeat faults</th></tr>${custList.map(c=>`<tr><td><b>${esc(c.name)}</b></td><td class="r">${gbp(c.v)}</td><td class="r">${c.jobs}</td><td class="r">${c.callouts||'–'}</td><td class="r">${c.bd||'–'}</td><td class="r">${c.hrs||'–'}</td><td class="r">${c.rep?'<span class="pill '+(c.rep>=3?'red':'amber')+'">'+c.rep+'</span>':'–'}</td></tr>`).join('')}</table></div><p class="mute small" style="margin:8px 0 0">Work done uses the final totals you typed on job sheets (or the estimate where there isn't one). Key Engineering's own jobs are left out.</p>`:'<span class="mute">Not enough data yet.</span>'}</div>`;
+  el.insertAdjacentHTML('beforeend',craneCard);
 }
 async function viewMoney(){
   const el=$('v-money');
@@ -3077,6 +3172,9 @@ function alertItems(){
   (D.breakdowns||[]).filter(b=>b.status!=='fixed'&&String(b.reported_on||'')>=addDays(todayIso(),-14)).forEach(b=>{
     a.push({id:'b'+b.id,tab:'breakdowns',text:'🛑 Open breakdown - '+(b.customer||'')+(b.crane_no?' · '+b.crane_no:'')+': '+String(b.fault||'').replace(/\s+/g,' ').trim().slice(0,90)});
   });
+  custSignList().forEach(c=>{
+    a.push({id:'c'+c.key,tab:'repairs',text:'🔧 Repair signed off by customer - '+(c.customer||'')+': '+String(c.key).split('|').slice(1).join('|').replace(/__/g,' - ').replace(/_/g,' ').slice(0,60)+' ('+(c.done_by_name||'?')+')'});
+  });
   (D.quotes||[]).filter(q=>q.status==='new').forEach(q=>{
     a.push({id:'q'+q.id,tab:'po',text:'📝 New quote request - '+(q.customer||'')+(q.engineer_name?' (from '+q.engineer_name+')':'')+': '+String(q.description||'').replace(/\s+/g,' ').trim().slice(0,70)});
   });
@@ -3103,12 +3201,13 @@ function alertCheck(){
 async function alertPoll(){
   if(!portalOK()||document.hidden||!store.get('session')||!D.visits) return;
   try{
-    const [v,q,b]=await Promise.all([
+    const [v,q,b,cs]=await Promise.all([
       api('/rest/v1/visit_requests?status=eq.new&select=id').then(r=>r.json()),
       api('/rest/v1/quote_requests?status=eq.new&select=id').then(r=>r.json()),
-      api('/rest/v1/breakdowns?status=neq.fixed&select=id').then(r=>r.json())]);
+      api('/rest/v1/breakdowns?status=neq.fixed&select=id').then(r=>r.json()),
+      api('/rest/v1/completions?source=eq.customer&verified_at=is.null&select=key').then(r=>r.json()).catch(()=>[])]);
     const known=new Set([...(D.visits||[]).filter(x=>x.status==='new').map(x=>x.id),...(D.quotes||[]).filter(x=>x.status==='new').map(x=>x.id),...(D.breakdowns||[]).filter(x=>x.status!=='fixed').map(x=>x.id)]);
-    if([...v,...q,...b].some(x=>!known.has(x.id))) await refresh();
+    if([...v,...q,...b].some(x=>!known.has(x.id))||(Array.isArray(cs)&&cs.some(x=>!(D.comps&&D.comps[x.key])))) await refresh();
   }catch(e){}
 }
 // ---------- are the phones / iPads actually set up to get alerts? ----------
@@ -3135,18 +3234,19 @@ function bindPhoneCard(){
   t.onclick=async()=>{ t.disabled=true; m.textContent='Sending…'; try{ const res=await api('/functions/v1/push-send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'test'})}); const j=await res.json(); phoneMsg=j.devices?('Test sent to '+j.sent+' of '+j.devices+' of your devices'+(j.failed?' ('+j.failed+' could not be reached)':'')+'. It should appear in a few seconds - if it does not, that device needs the bell switched off and on again.'):'You have no phone or iPad registered. Open Key App from the Home Screen on it, tap the 🔔 bell, then try again.'; }catch(e){ phoneMsg='Could not send: '+(e.message||e); } m.textContent=phoneMsg; t.disabled=false; setTimeout(()=>{ phoneStatus=null; loadPhoneStatus(); },6000); };
 }
 
-const TABS=[['overview','Overview'],['today','Today'],['diary','Diary'],['notes','Notes'],['bookings','Bookings'],['week','Week by engineer'],['folders','Weekly folders'],['hols','Holidays'],['due','Due soon'],['repairs','Repairs'],['po','POs & quotes'],['customers','Customers'],['breakdowns','Breakdowns'],['register','Crane checks'],['ras','Risk assessments'],['lt','Load tests'],['portals','Portals'],['chat','Chat'],['fleet','Vans'],['money','Money'],['insights','Insights'],['backups','Backups']];
+const TABS=[['overview','Overview'],['today','Today'],['diary','Diary'],['notes','Notes'],['bookings','Bookings'],['week','Week by engineer'],['folders','Weekly folders'],['hols','Holidays'],['due','Due soon'],['repairs','Repairs'],['po','POs & quotes'],['customers','Customers'],['breakdowns','Breakdowns'],['register','Crane checks'],['ras','Risk assessments'],['lt','Load tests'],['portals','Portals'],['chat','Chat'],['fleet','Vans'],['money','Money'],['insights','Insights'],['backups','Backups'],['audit','Change log']];
 function render(){
   if(tab==='visits') tab='bookings';
-  if((tab==='portals'&&!portalSee())||((tab==='backups'||tab==='money'||tab==='insights')&&!portalOK())) tab='overview';
+  if(staffHidden(tab)) tab='overview';
+  if((tab==='portals'&&!portalSee())||((tab==='backups'||tab==='money'||tab==='insights'||tab==='audit')&&!portalOK())) tab='overview';
   const due=dueList(), rep=repairsList();
   const badge={backups:(portalOK()&&backupStale())?'!':0, due:due.filter(d=>d.days<0).length, repairs:rep.open.length, po:D.pos.filter(p=>p.status==='pending'||(p.status==='approved'&&p.order_status==='to_order')).length+(D.quotes||[]).filter(q=>q.status==='new').length, notes:notesLate().length, bookings:D.bookings.filter(b=>b.status==='booked').length+D.visits.filter(v=>v.status==='new').length, folders:D.folders.filter(f=>!f.printed_at).length, hols:D.hol.reqs.filter(r=>r.status==='pending').length, fleet:D.fleet.filter(f=>fleetDays(f)<=30).length, breakdowns:(D.breakdowns||[]).filter(b=>b.status!=='fixed').length+(portalOK()?(D.visits||[]).filter(v=>v.status==='new'&&!(v.breakdown_id&&(D.breakdowns||[]).some(b=>b.id===v.breakdown_id))).length:0)};
-  $('tabs').innerHTML=TABS.filter(([k])=>(k!=='portals'||portalSee())&&(k!=='backups'||portalOK())&&(k!=='money'||portalOK())&&(k!=='insights'||portalOK())).map(([k,l])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l}${badge[k]?`<span class="n ${k==='due'||k==='backups'||k==='breakdowns'||(k==='hols'&&holSummary().clashes.length)?'hot':''}">${badge[k]}</span>`:''}</button>`).join('');
+  $('tabs').innerHTML=TABS.filter(([k])=>!staffHidden(k)&&(k!=='portals'||portalSee())&&(k!=='backups'||portalOK())&&(k!=='money'||portalOK())&&(k!=='insights'||portalOK())&&(k!=='audit'||portalOK())).map(([k,l])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l}${badge[k]?`<span class="n ${k==='due'||k==='backups'||k==='breakdowns'||(k==='hols'&&holSummary().clashes.length)?'hot':''}">${badge[k]}</span>`:''}</button>`).join('');
   $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;store.set('tab',tab);render();});
   TABS.forEach(([k])=>$('v-'+k).classList.toggle('hide',k!==tab));
   $('v-visits').classList.toggle('hide',!(tab==='bookings'&&portalOK()));
   if(tab==='bookings'&&portalOK()) viewVisits();
-  ({overview:viewOverview,today:viewToday,bookings:viewBookings,week:viewWeek,due:viewDue,repairs:viewRepairs,po:viewPo,ras:viewRas,lt:viewLt,folders:viewFolders,hols:viewHols,portals:viewPortals,chat:viewChat,fleet:viewFleet,customers:viewCustomers,register:viewRegister,diary:viewDiary,notes:viewNotes,backups:viewBackups,money:viewMoney,insights:viewInsights,breakdowns:viewBreakdowns})[tab]();
+  ({overview:viewOverview,today:viewToday,bookings:viewBookings,week:viewWeek,due:viewDue,repairs:viewRepairs,po:viewPo,ras:viewRas,lt:viewLt,folders:viewFolders,hols:viewHols,portals:viewPortals,chat:viewChat,fleet:viewFleet,customers:viewCustomers,register:viewRegister,diary:viewDiary,notes:viewNotes,backups:viewBackups,audit:viewAudit,money:viewMoney,insights:viewInsights,breakdowns:viewBreakdowns})[tab]();
   try{ alertCheck(); }catch(e){}
 }
 async function refresh(){ $('refresh').disabled=true; try{ moneyData=null; await load(); render(); if(portalOK()) loadBackups().then(()=>render()); }catch(e){ if(!store.get('session')) showLogin(e.message); else $('msg').innerHTML='<div class="err">'+esc(e.message)+'</div>'; } finally{ $('refresh').disabled=false; } }
