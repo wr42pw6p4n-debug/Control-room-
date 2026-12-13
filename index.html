@@ -320,7 +320,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-12.3';
+const APP_BUILD='2026-12-13.1';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -2830,7 +2830,14 @@ document.addEventListener('click',async e=>{
 // ---------- customer repair approvals: email the customer a link, their Accept / Decline comes back here ----------
 const APPR_URL='https://wr42pw6p4n-debug.github.io/Report-sheet/approve.html?t=';
 const apprLink = a => APPR_URL+a.token;
-const apprNew = () => D.appr.filter(a=>a.status==='answered'&&!a.actioned);
+function apprComp(key){ if(!key) return null; const c=D.comps||{}; return c[key]||c['imp_'+key]||c[String(key).replace(/^imp_/,'')]||null; }
+// every repair the customer accepted (that has a key) is already done: nothing left to look at
+function apprAllDone(a){ const acc=(a.items||[]).filter(i=>i.decision==='accept'&&i.key); return acc.length>0&&acc.every(i=>apprComp(i.key)); }
+async function apprTick(keys){
+  const rows=keys.map(k=>({key:k,done_date:todayIso(),note:'Ticked off from the customer approval list',source:'office',updated_at:new Date().toISOString()}));
+  const r=await api('/rest/v1/completions?on_conflict=key',{method:'POST',headers:{'Content-Type':'application/json',Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify(rows)}); if(!r.ok) throw new Error(await r.text());
+}
+const apprNew = () => D.appr.filter(a=>a.status==='answered'&&!a.actioned&&!apprAllDone(a));
 const apprWait = () => D.appr.filter(a=>a.status!=='answered');
 function apprTally(a){ const it=a.items||[]; return {acc:it.filter(i=>i.decision==='accept').length, dec:it.filter(i=>i.decision==='decline').length, n:it.length}; }
 function apprFor(key){ // newest request that mentions this repair
@@ -2870,11 +2877,11 @@ async function saveChaseEmail(name,email){
 function apprPanel(){
   const {open}=repairsList(), by={}; open.forEach(x=>{ (by[x.r.customer||'Unknown']=by[x.r.customer||'Unknown']||[]).push(x); });
   const custs=Object.keys(by).sort();
-  const nw=apprNew(), wt=apprWait(), dn=D.appr.filter(a=>a.status==='answered'&&a.actioned).slice(0,5);
+  const nw=apprNew(), wt=apprWait(), dn=D.appr.filter(a=>a.status==='answered'&&(a.actioned||apprAllDone(a))).slice(0,5);
   const answerRow=a=>{ const t=apprTally(a); return `<div class="card" style="margin:8px 0"><b>${esc(a.customer)}</b> <span class="mute small">${a.site?esc(a.site)+' · ':''}answered ${a.answered_at?uk(String(a.answered_at).slice(0,10)):''} by ${esc(a.answered_by||'?')}${a.po_number?' · <b>PO '+esc(a.po_number)+'</b>':''}</span>
-    <div style="margin:6px 0">${(a.items||[]).map(i=>`<div class="small">${i.decision==='accept'?`<span class="pill green">${a.kind==='service'?'Book us in':'Accepted'}</span>`:`<span class="pill red">${a.kind==='service'?'Not now':'Declined'}</span>`} ${esc(i.crane?i.crane+' – ':'')}${esc(i.group||'')} ${i.group&&i.label?'– ':''}${esc(i.label||'')}</div>`).join('')}</div>
+    <div style="margin:6px 0">${(a.items||[]).map(i=>{ const dc=i.decision==='accept'&&i.key?apprComp(i.key):null; return `<div class="small">${i.decision==='accept'?`<span class="pill green">${a.kind==='service'?'Book us in':'Accepted'}</span>`:`<span class="pill red">${a.kind==='service'?'Not now':'Declined'}</span>`} <span${dc?' style="text-decoration:line-through;opacity:.65"':''}>${esc(i.crane?i.crane+' – ':'')}${esc(i.group||'')} ${i.group&&i.label?'– ':''}${esc(i.label||'')}</span> ${i.decision==='accept'&&i.key?(dc?`<span class="pill grey">✔ Done ${uk(dc.done_date)}</span>`:`<button class="small" data-aptick="${esc(i.key)}">✔ Done</button>`):''}</div>`; }).join('')}</div>
     ${a.note?`<div class="small"><b>Customer note:</b> ${esc(a.note)}</div>`:''}
-    ${a.actioned?'<span class="mute small">Dealt with</span>':`<button class="primary" data-apdone="${esc(a.id)}">Mark dealt with</button> <button data-apcopy="${esc(a.id)}">Copy summary</button>`} <span class="mute small">${t.acc} accepted · ${t.dec} declined</span></div>`; };
+    ${(a.actioned||apprAllDone(a))?`<span class="mute small">${a.actioned?'Dealt with':'All accepted repairs are done'}</span>`:`${(a.items||[]).some(i=>i.decision==='accept'&&i.key&&!apprComp(i.key))?`<button data-aptickall="${esc(a.id)}">✔ Tick all accepted as done</button> `:''}<button class="primary" data-apdone="${esc(a.id)}">Mark dealt with</button> <button data-apcopy="${esc(a.id)}">Copy summary</button>`} <span class="mute small">${t.acc} accepted · ${t.dec} declined</span></div>`; };
   return `<div class="card"><h2>Customer approvals <span class="mute small">${nw.length} new answer${nw.length===1?'':'s'} · ${wt.length} waiting for a reply</span></h2>
    ${nw.map(answerRow).join('')}
    ${wt.length?`<p class="small" style="margin:10px 0 4px"><b>Waiting for a reply</b></p>${wt.map(a=>`<div class="small" style="margin:4px 0"><b>${esc(a.customer)}</b> · ${(a.items||[]).length} repair${(a.items||[]).length===1?'':'s'} · sent ${uk(String(a.created_at).slice(0,10))} <button data-apresend="${esc(a.id)}">Email again</button> <button data-apdel="${esc(a.id)}">Cancel</button></div>`).join('')}`:''}
@@ -2908,6 +2915,8 @@ function bindAppr(root){
   root.querySelectorAll('[data-apask]').forEach(b=>b.onclick=()=>apprAsk(b.dataset.apask));
   const get=id=>D.appr.find(a=>a.id===id);
   root.querySelectorAll('[data-apdone]').forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ const r=await api('/rest/v1/repair_approvals?id=eq.'+encodeURIComponent(b.dataset.apdone),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({actioned:true,actioned_at:new Date().toISOString()})}); if(!r.ok) throw new Error(); D.appr=await getAll('repair_approvals','select=*&order=created_at.desc'); render(); }catch(e){ b.disabled=false; alert('Could not save that.'); } });
+  root.querySelectorAll('[data-aptick]').forEach(b=>b.onclick=async()=>{ b.disabled=true; try{ await apprTick([b.dataset.aptick]); await load(); render(); }catch(e){ b.disabled=false; alert('Could not save that: '+e.message); } });
+  root.querySelectorAll('[data-aptickall]').forEach(b=>b.onclick=async()=>{ const a=get(b.dataset.aptickall); if(!a) return; const ks=(a.items||[]).filter(i=>i.decision==='accept'&&i.key&&!apprComp(i.key)).map(i=>i.key); if(!ks.length) return; if(!confirm('Mark '+ks.length+' accepted repair'+(ks.length===1?'':'s')+' as done for '+a.customer+'? They come off the repairs list.')) return; b.disabled=true; try{ await apprTick(ks); await load(); render(); }catch(e){ b.disabled=false; alert('Could not save that: '+e.message); } });
   root.querySelectorAll('[data-apcopy]').forEach(b=>b.onclick=async()=>{ const a=get(b.dataset.apcopy); if(!a) return; const t=apprTally(a); await copyText(`${a.customer}${a.site?' – '+a.site:''}\nAnswered by ${a.answered_by||'?'}${a.po_number?' · PO '+a.po_number:''}\n`+(a.items||[]).map(i=>`${i.decision==='accept'?'ACCEPTED':'DECLINED'}: ${i.crane?i.crane+' – ':''}${i.group||''} – ${i.label||''}`).join('\n')+(a.note?'\nNote: '+a.note:'')); b.textContent='Copied'; });
   root.querySelectorAll('[data-apresend]').forEach(b=>b.onclick=()=>{ const a=get(b.dataset.apresend); if(!a) return; const d=apprEmail(a); location.href='mailto:'+(a.contact_email||'')+'?subject='+encodeURIComponent(d.subject)+'&body='+encodeURIComponent(d.body); });
   root.querySelectorAll('[data-apdel]').forEach(b=>b.onclick=async()=>{ if(!confirm('Cancel this request? The customer link will stop working.')) return; try{ const r=await api('/rest/v1/repair_approvals?id=eq.'+encodeURIComponent(b.dataset.apdel),{method:'DELETE'}); if(!r.ok) throw new Error(); D.appr=await getAll('repair_approvals','select=*&order=created_at.desc'); render(); }catch(e){ alert('Could not cancel it.'); } });
