@@ -155,6 +155,7 @@ details summary{cursor:pointer;color:var(--accent-dark);font-weight:700}
  header{padding:8px 10px;gap:6px}header h1{font-size:15px}
  header h1:before{width:28px;height:28px;margin-right:7px}
  header .who{display:none}
+ header{flex-wrap:wrap}header h1{flex:1 1 100%}header button{padding:5px 9px;font-size:12px}#wallBtn{display:none}
  nav{top:0;padding-left:6px;padding-right:6px}
  nav button{padding:10px 10px}
  main{padding:10px}
@@ -320,7 +321,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-13.1';
+const APP_BUILD='2026-12-13.2';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
