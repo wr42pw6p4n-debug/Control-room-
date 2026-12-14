@@ -321,7 +321,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-13.2';
+const APP_BUILD='2026-12-14.1';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -506,6 +506,7 @@ function viewOverview(){
     ${regTotals().all.length?`<button class="alert-card ${regTotals().late?'danger':regTotals().outstanding?'warning':'good'}" id="alertReg"><span class="alert-symbol">☑</span><span><strong>${regTotals().outstanding}</strong><span>Crane checks outstanding${regTotals().late?' ('+regTotals().late+' missed)':''}</span></span></button>`:''}
     <button class="alert-card ${hs.starting.length||hs.pending?'warning':'good'}" id="alertHol"><span class="alert-symbol">📅</span><span><strong>${hs.starting.length}</strong><span>Holidays starting within 14 days${hs.pending?' · '+hs.pending+' to approve':''}</span></span></button>
   </div>
+  ${openBreakdownsCard('oBd')}
   <div class="tiles">
     <div class="tile ${soon?'amber':''}"><b>${soon}</b><span>Due in next 30 days</span></div>
     <div class="tile ${rep.open.length?'red':'green'}"><b>${rep.open.length}</b><span>Repairs outstanding</span></div>
@@ -537,6 +538,7 @@ function viewOverview(){
    ['heroRepairs','repairs'],['alertUrgent','repairs'],['quickRepairs','repairs'],
    ['heroWeek','week'],['quickWeek','week'],['heroPO','po'],['alertPO','po'],['quickPO','po'],['alertClash','hols'],['alertHol','hols'],['alertOff','hols'],['alertNotes','notes'],['alertAppr','repairs'],['alertReg','register'],['alertDiary','diary']]
    .forEach(([id,k])=>{const el=$(id); if(el) el.onclick=()=>{if(k==='due'){dueWin=id==='alertOverdue'?365:id==='alertDue7'?7:dueWin;} go(k);};});
+  if($('oBd')){ bindBdClose($('oBd')); $('oBd').querySelectorAll('[data-bdedit]').forEach(b=>b.onclick=()=>bdModal(b.dataset.bdedit)); }
 }
 async function saveMat(i){
   const v=Math.max(0,num(i.value)); i.disabled=true;
@@ -2324,9 +2326,9 @@ function acceptedCard(){
   const t=x=>uk(String(x).slice(0,10))+' '+new Date(x).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
   return `<div class="card" style="border-left:5px solid var(--green,#1c9c4a)"><h2>✅ Jobs accepted by engineers <span class="mute small">last 3 days · ${acc.length}</span></h2><div class="wrap">${acc.length?`<table><tr><th>Accepted</th><th>Engineer</th><th>Customer / site</th><th>Job</th></tr>${acc.map(b=>`<tr><td>${t(b.accepted_at)}</td><td><b>${esc(b.engineer_name||'')}</b></td><td>${esc(b.customer)}<div class="mute small">${esc(b.site||'')}</div></td><td>${esc(b.job_type||'')}${b.wanted_date?' · '+uk(b.wanted_date):''}<div class="mute small">${esc(String(b.description||'').slice(0,90))}</div></td></tr>`).join('')}</table>`:'<span class="mute">Nothing accepted in the last 3 days.</span>'}${notYet.length?`<p class="small" style="margin:10px 0 0"><span class="pill amber">Issued over a day ago, not accepted yet</span> ${notYet.map(b=>esc(b.customer)+' ('+esc(b.engineer_name||'?')+')').join(', ')}</p>`:''}</div></div>`;
 }
-function openBreakdownsCard(){
+function openBreakdownsCard(cid){
   const open=(D.breakdowns||[]).filter(b=>b.status!=='fixed'); if(!open.length) return '';
-  return `<div class="card" id="tBd" style="border-left:5px solid #c62828"><h2>🛑 Open breakdowns &amp; faults <span class="mute small">${open.length}</span></h2><div class="wrap"><table><tr><th>Reported</th><th>Customer</th><th>Equipment</th><th>Fault</th><th></th></tr>${open.map(b=>`<tr><td>${uk(String(b.reported_on).slice(0,10))}${b.created_by==='QR scan'?'<div class="small mute">QR scan</div>':''}</td><td><b>${esc(b.customer)}</b><div class="small mute">${esc(b.site||'')}</div></td><td>${esc(b.crane_no||'')}</td><td style="white-space:pre-wrap">${esc(b.fault)}</td><td style="white-space:nowrap">${canLog()?`<button class="primary" data-bdclose="${esc(b.id)}">✔ Close off</button> <button class="ghost" data-bdedit="${esc(b.id)}">Edit</button>`:''}</td></tr>`).join('')}</table></div></div>`;
+  return `<div class="card" id="${cid||'tBd'}" style="border-left:5px solid #c62828"><h2>🛑 Open breakdowns &amp; faults <span class="mute small">${open.length}</span></h2><div class="wrap"><table><tr><th>Reported</th><th>Customer</th><th>Equipment</th><th>Fault</th><th></th></tr>${open.map(b=>`<tr><td>${uk(String(b.reported_on).slice(0,10))}${b.created_by==='QR scan'?'<div class="small mute">QR scan</div>':''}</td><td><b>${esc(b.customer)}</b><div class="small mute">${esc(b.site||'')}</div></td><td>${esc(b.crane_no||'')}</td><td style="white-space:pre-wrap">${esc(b.fault)}</td><td style="white-space:nowrap">${canLog()?`<button class="primary" data-bdclose="${esc(b.id)}">✔ Close off</button> <button class="ghost" data-bdedit="${esc(b.id)}">Edit</button>`:''}</td></tr>`).join('')}</table></div></div>`;
 }
 function visitsCard(cid){
   const open=(D.visits||[]).filter(x=>x.status==='new'); if(!open.length||!portalOK()) return '';
@@ -3210,8 +3212,9 @@ function alertNew(fresh){
 function alertCheck(){
   const bar=document.getElementById('alertBar'); if(!bar||!portalOK()) return;
   const items=alertItems();
-  if(!items.length){ bar.className='hide'; bar.innerHTML=''; }
-  else{ bar.className=''; bar.innerHTML=items.slice(0,4).map(x=>`<button class="alrt" data-at="${x.tab}">${esc(x.text)} <u>Open</u></button>`).join('')+(items.length>4?`<span class="alrt-more">+ ${items.length-4} more - open the Today tab to see everything</span>`:'');
+  const bdTabs=['overview','today','breakdowns'].indexOf(tab)>-1, shown=bdTabs?items:items.filter(x=>x.tab!=='breakdowns');   // open breakdowns / faults only show in Overview, Today and Breakdowns
+  if(!shown.length){ bar.className='hide'; bar.innerHTML=''; }
+  else{ bar.className=''; bar.innerHTML=shown.slice(0,4).map(x=>`<button class="alrt" data-at="${x.tab}">${esc(x.text)} <u>Open</u></button>`).join('')+(shown.length>4?`<span class="alrt-more">+ ${shown.length-4} more - open the Today tab to see everything</span>`:'');
     bar.querySelectorAll('[data-at]').forEach(b=>b.onclick=()=>{ tab=b.dataset.at; store.set('tab',tab); render(); window.scrollTo(0,0); }); }
   const ids=items.map(x=>x.id);
   if(alertSeen===null) alertSeen=new Set(ids);
