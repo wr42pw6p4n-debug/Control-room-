@@ -321,7 +321,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-15.1';
+const APP_BUILD='2026-12-17.1';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -370,6 +370,7 @@ async function load(){
   D.comps = {}; comps.forEach(c=>D.comps[c.key]=c);
   D.pos = pos; D.bookings = bks; D.people = people; D.phones = {}; phones.forEach(x=>D.phones[x.user_id]=x.phone); D.mats = {}; mats.forEach(m=>D.mats[m.job_id]=num(m.amount)); D.loaded = new Date();
   D.breakdowns = await getAll('breakdowns','select=*&order=reported_on.desc,created_at.desc').catch(()=>[]);
+  D.notifs = await api('/rest/v1/rpc/my_notifications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_limit:30})}).then(r=>r.ok?r.json():null).then(v=>{ if(Array.isArray(v)){ try{localStorage.setItem('ke_office_notif_cache',JSON.stringify(v))}catch(e){} return v; } throw 0; }).catch(()=>{ try{ return JSON.parse(localStorage.getItem('ke_office_notif_cache')||'[]'); }catch(e){ return []; } });
   D.briefs = await api('/rest/v1/morning_briefs?select=brief_date,body,created_at&order=brief_date.desc&limit=3').then(r=>r.ok?r.json():[]).catch(()=>[]);
   D.poAdmin = await api('/rest/v1/rpc/po_is_admin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.json()).then(v=>v===true).catch(()=>false);
   { const qd=(rateRows||[]).find(x=>x.key==='quote_defaults'); D.qdef=qd?qd.data:null; }
@@ -507,6 +508,7 @@ function viewOverview(){
     ${regTotals().all.length?`<button class="alert-card ${regTotals().late?'danger':regTotals().outstanding?'warning':'good'}" id="alertReg"><span class="alert-symbol">☑</span><span><strong>${regTotals().outstanding}</strong><span>Crane checks outstanding${regTotals().late?' ('+regTotals().late+' missed)':''}</span></span></button>`:''}
     <button class="alert-card ${hs.starting.length||hs.pending?'warning':'good'}" id="alertHol"><span class="alert-symbol">📅</span><span><strong>${hs.starting.length}</strong><span>Holidays starting within 14 days${hs.pending?' · '+hs.pending+' to approve':''}</span></span></button>
   </div>
+  ${notificationsCard()}
   ${openBreakdownsCard('oBd')}
   <div class="tiles">
     <div class="tile ${soon?'amber':''}"><b>${soon}</b><span>Due in next 30 days</span></div>
@@ -2328,6 +2330,46 @@ function acceptedCard(){
   const t=x=>uk(String(x).slice(0,10))+' '+new Date(x).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
   return `<div class="card" style="border-left:5px solid var(--green,#1c9c4a)"><h2>✅ Jobs accepted by engineers <span class="mute small">last 3 days · ${acc.length}</span></h2><div class="wrap">${acc.length?`<table><tr><th>Accepted</th><th>Engineer</th><th>Customer / site</th><th>Job</th></tr>${acc.map(b=>`<tr><td>${t(b.accepted_at)}</td><td><b>${esc(b.engineer_name||'')}</b></td><td>${esc(b.customer)}<div class="mute small">${esc(b.site||'')}</div></td><td>${esc(b.job_type||'')}${b.wanted_date?' · '+uk(b.wanted_date):''}<div class="mute small">${esc(String(b.description||'').slice(0,90))}</div></td></tr>`).join('')}</table>`:'<span class="mute">Nothing accepted in the last 3 days.</span>'}${notYet.length?`<p class="small" style="margin:10px 0 0"><span class="pill amber">Issued over a day ago, not accepted yet</span> ${notYet.map(b=>esc(b.customer)+' ('+esc(b.engineer_name||'?')+')').join(', ')}</p>`:''}</div></div>`;
 }
+// ---------- notifications: the same alerts that are pushed to the phone, kept here so they are never lost ----------
+function notifSeen(){ try{ return parseInt(localStorage.getItem('ke_office_notif_seen')||'0',10)||0; }catch(e){ return 0; } }
+function notifList(){
+  const out=[];
+  (D.notifs||[]).forEach(r=>{
+    const key=String(r.title||'').replace(/^[^A-Za-z0-9]+/,'').trim().toLowerCase()+'|'+String(r.body||'').trim().toLowerCase();
+    const t=new Date(r.created_at).getTime();
+    const dup=out.find(o=>o._k===key&&Math.abs(o._t-t)<120000);
+    if(dup){ dup._ids.push(r.id); return; }
+    out.push(Object.assign({},r,{_k:key,_t:t,_ids:[r.id]}));
+  });
+  return out;
+}
+function notifUnread(){ try{ const s=notifSeen(); return notifList().filter(n=>Math.max.apply(null,n._ids)>s).length; }catch(e){ return 0; } }
+function notifWhen(iso){
+  const d=new Date(iso), now=new Date(), mins=Math.round((now-d)/60000);
+  const hm=d.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'});
+  if(mins<1) return 'just now'; if(mins<60) return mins+' min ago';
+  if(d.toDateString()===now.toDateString()) return 'today '+hm;
+  const y=new Date(now); y.setDate(now.getDate()-1); if(d.toDateString()===y.toDateString()) return 'yesterday '+hm;
+  return d.toLocaleDateString('en-GB',{day:'numeric',month:'short'})+' '+hm;
+}
+function notifIcon(t){ const x=String(t||'').toLowerCase();
+  if(x.indexOf('accepted')>-1) return '✅'; if(/urgent/.test(x)) return '🚨'; if(/note/.test(x)) return '📝';
+  if(/job/.test(x)) return '📋'; if(/order|po /.test(x)) return '🧾'; if(/quote/.test(x)) return '💬'; return '🔔'; }
+function notificationsCard(){
+  const l=notifList(); if(!l.length) return '';
+  const seen=notifSeen(), un=l.filter(n=>Math.max.apply(null,n._ids)>seen).length;
+  const row=n=>{ const isun=Math.max.apply(null,n._ids)>seen;
+    return `<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)${isun?';border-left:4px solid #e08a1c;padding-left:8px':''}"><span style="font-size:20px;line-height:1.1">${notifIcon(n.title)}</span><div style="flex:1;min-width:0"><b>${esc(String(n.title||'').replace(/^[^A-Za-z0-9]+/,''))}</b><div class="mute small" style="overflow-wrap:anywhere">${esc(n.body||'')}</div></div><span class="mute small" style="white-space:nowrap">${esc(notifWhen(n.created_at))}</span></div>`; };
+  return `<div class="card" id="oNf" style="${un?'border-left:5px solid #e08a1c':''}"><details ${un?'open':''}><summary style="cursor:pointer;list-style:none"><h2 style="display:inline;margin:0">🔔 Notifications <span class="mute small">${un?un+' new':'all read'} · ${l.length}</span></h2>${un?` <button class="ghost" data-nmark="1" style="float:right;margin:0">Mark all read</button>`:''}</summary>
+    <div style="margin-top:8px">${l.slice(0,8).map(row).join('')}${l.length>8?`<details><summary class="mute small" style="cursor:pointer;padding:8px 0">Show ${l.length-8} older</summary>${l.slice(8).map(row).join('')}</details>`:''}</div></details></div>`;
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest&&e.target.closest('[data-nmark]'); if(!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const mx=Math.max.apply(null,[0].concat(notifList().flatMap(n=>n._ids)));
+  try{ localStorage.setItem('ke_office_notif_seen',String(mx)); }catch(x){}
+  render();
+},true);
 // the weekday morning briefing (written at 06:45 by the scheduled task and saved in morning_briefs)
 function morningBriefCard(){
   const b=(D.briefs||[])[0]; if(!b||!portalOK()||!b.body) return '';
@@ -3275,7 +3317,7 @@ function render(){
   if(staffHidden(tab)) tab='overview';
   if((tab==='portals'&&!portalSee())||((tab==='backups'||tab==='money'||tab==='insights'||tab==='audit')&&!portalOK())) tab='overview';
   const due=dueList(), rep=repairsList();
-  const badge={backups:(portalOK()&&backupStale())?'!':0, due:due.filter(d=>d.days<0).length, repairs:rep.open.length, po:D.pos.filter(p=>p.status==='pending'||(p.status==='approved'&&p.order_status==='to_order')).length+(D.quotes||[]).filter(q=>q.status==='new').length, notes:notesLate().length, bookings:D.bookings.filter(b=>b.status==='booked').length+D.visits.filter(v=>v.status==='new').length, folders:D.folders.filter(f=>!f.printed_at).length, hols:D.hol.reqs.filter(r=>r.status==='pending').length, fleet:D.fleet.filter(f=>fleetDays(f)<=30).length, breakdowns:(D.breakdowns||[]).filter(b=>b.status!=='fixed').length+(portalOK()?(D.visits||[]).filter(v=>v.status==='new'&&!(v.breakdown_id&&(D.breakdowns||[]).some(b=>b.id===v.breakdown_id))).length:0)};
+  const badge={overview:notifUnread(),backups:(portalOK()&&backupStale())?'!':0, due:due.filter(d=>d.days<0).length, repairs:rep.open.length, po:D.pos.filter(p=>p.status==='pending'||(p.status==='approved'&&p.order_status==='to_order')).length+(D.quotes||[]).filter(q=>q.status==='new').length, notes:notesLate().length, bookings:D.bookings.filter(b=>b.status==='booked').length+D.visits.filter(v=>v.status==='new').length, folders:D.folders.filter(f=>!f.printed_at).length, hols:D.hol.reqs.filter(r=>r.status==='pending').length, fleet:D.fleet.filter(f=>fleetDays(f)<=30).length, breakdowns:(D.breakdowns||[]).filter(b=>b.status!=='fixed').length+(portalOK()?(D.visits||[]).filter(v=>v.status==='new'&&!(v.breakdown_id&&(D.breakdowns||[]).some(b=>b.id===v.breakdown_id))).length:0)};
   $('tabs').innerHTML=TABS.filter(([k])=>!staffHidden(k)&&(k!=='portals'||portalSee())&&(k!=='backups'||portalOK())&&(k!=='money'||portalOK())&&(k!=='insights'||portalOK())&&(k!=='audit'||portalOK())).map(([k,l])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l}${badge[k]?`<span class="n ${k==='due'||k==='backups'||k==='breakdowns'||(k==='hols'&&holSummary().clashes.length)?'hot':''}">${badge[k]}</span>`:''}</button>`).join('');
   $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;store.set('tab',tab);render();});
   TABS.forEach(([k])=>$('v-'+k).classList.toggle('hide',k!==tab));
