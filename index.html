@@ -321,7 +321,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-17.1';
+const APP_BUILD='2026-12-17.3';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -730,9 +730,9 @@ function viewBookings(){
     </div>
     <label class="small" style="display:block;margin-top:10px">What needs doing *<textarea name="description" required rows="3" class="fld" style="width:100%"></textarea></label>
     <div class="bar" style="margin:12px 0 0;padding:0;border:0;box-shadow:none"><button class="primary" type="submit" data-issue="0">Save booking</button><button type="submit" data-issue="1">Save &amp; issue to engineer</button><span class="mute small" id="bkMsg"></span></div></form></div>
-    <div class="card"><h2>Waiting to be issued <span class="mute small">${open.length}</span></h2><div class="mute small" style="margin:-4px 0 10px">Repair bookings here are drafts made automatically from reports. Nothing goes to the customer until you press ✉ Draft email, and nothing goes to an engineer until you press Issue.</div>${open.length?open.map(b=>card(b,'open')).join(''):'<span class="mute">No bookings waiting.</span>'}</div>
     <div class="card"><h2>Out with engineers <span class="mute small">${out.length}</span></h2>${out.length?out.map(b=>card(b,'out')).join(''):'<span class="mute">Nothing issued at the moment.</span>'}</div>
     <div class="card"><h2>Done in the last 7 days <span class="mute small">${done.length}</span></h2>${done.length?done.map(b=>card(b,'done')).join(''):'<span class="mute">None.</span>'}</div>
+    <div class="card"><h2>Waiting to be issued <span class="mute small">${open.length}</span></h2><div class="mute small" style="margin:-4px 0 10px">Repair bookings here are drafts made automatically from reports. Nothing goes to the customer until you press ✉ Draft email, and nothing goes to an engineer until you press Issue.</div>${open.length?open.map(b=>card(b,'open')).join(''):'<span class="mute">No bookings waiting.</span>'}</div>
     <div class="card"><details><summary>Engineer mobile numbers (for the Text button)</summary><div class="wrap" style="margin-top:10px"><table>${people.map(x=>`<tr><td>${esc(x.name==='keyengineeringstaff'?'Key Engineering staff':cap(x.name))}</td><td><input class="fld" data-phone="${esc(x.id)}" type="tel" value="${esc(D.phones[x.id]||'')}" placeholder="07…"></td></tr>`).join('')}${D.staffPhones.map(x=>`<tr><td>${esc(x.name)}</td><td><input class="fld" data-sphone="${esc(x.name)}" type="tel" value="${esc(x.phone||'')}" placeholder="07…"></td></tr>`).join('')}</table></div></details></div>`;
   document.querySelectorAll('#v-bookings .fld').forEach(el=>{el.style.cssText+=';width:100%;margin-top:3px;padding:9px 10px;border:1px solid var(--line);border-radius:9px;background:var(--bg);color:var(--ink);font:inherit;box-sizing:border-box';});
   const say=(m,err)=>{$('msg').innerHTML=`<div class="${err?'err':'note'}">${esc(m)}</div>`;window.scrollTo({top:0,behavior:'smooth'});};
