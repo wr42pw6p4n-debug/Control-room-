@@ -321,7 +321,7 @@ async function getAll(table, query){
   } return out;
 }
 
-const APP_BUILD='2026-12-17.3';
+const APP_BUILD='2026-12-19.2';
 let D = {appr:[], notes:[], bkCust:[], diary:[], regCfg:[], regChecks:[], backups:undefined, bookings:[], people:[], phones:{}, mats:{}, jobs:[], reports:[], comps:{}, pos:[], folders:[], portals:[], custs:[], fleet:[], visits:[], staffPhones:[], tracker:[], hol:{staff:[],bank:[],allow:{},reqs:[],approvers:[],work:[]}, profile:null, jobsBlocked:false, posBlocked:false, loaded:null};
 
 async function load(){
@@ -371,6 +371,7 @@ async function load(){
   D.pos = pos; D.bookings = bks; D.people = people; D.phones = {}; phones.forEach(x=>D.phones[x.user_id]=x.phone); D.mats = {}; mats.forEach(m=>D.mats[m.job_id]=num(m.amount)); D.loaded = new Date();
   D.breakdowns = await getAll('breakdowns','select=*&order=reported_on.desc,created_at.desc').catch(()=>[]);
   D.notifs = await api('/rest/v1/rpc/my_notifications',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({p_limit:30})}).then(r=>r.ok?r.json():null).then(v=>{ if(Array.isArray(v)){ try{localStorage.setItem('ke_office_notif_cache',JSON.stringify(v))}catch(e){} return v; } throw 0; }).catch(()=>{ try{ return JSON.parse(localStorage.getItem('ke_office_notif_cache')||'[]'); }catch(e){ return []; } });
+  D.extras = await api('/rest/v1/portal_extras?select=id,customer,kind,text,done_date,done_by_name,done_by_position,done_note,created_at,verified_at&order=created_at.desc&limit=100').then(r=>r.ok?r.json():[]).catch(()=>[]);
   D.briefs = await api('/rest/v1/morning_briefs?select=brief_date,body,created_at&order=brief_date.desc&limit=3').then(r=>r.ok?r.json():[]).catch(()=>[]);
   D.poAdmin = await api('/rest/v1/rpc/po_is_admin',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'}).then(r=>r.json()).then(v=>v===true).catch(()=>false);
   { const qd=(rateRows||[]).find(x=>x.key==='quote_defaults'); D.qdef=qd?qd.data:null; }
@@ -416,12 +417,25 @@ function weekJobs(start){
 }
 const nk = s => String(s||'').trim().toLowerCase().replace(/\s+/g,' ');
 let _eqMap=null,_eqFor=null;
+function canonIds(ids){
+  const runs=s=>(String(s).match(/\d{3,}/g)||[]);
+  const lev=(a,b)=>{ const d=[]; for(let i=0;i<=a.length;i++){ d[i]=[i]; } for(let j=1;j<=b.length;j++) d[0][j]=j;
+    for(let i=1;i<=a.length;i++) for(let j=1;j<=b.length;j++) d[i][j]=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+(a[i-1]===b[j-1]?0:1)); return d[a.length][b.length]; };
+  const sr=s=>runs(s).filter(x=>x.length>=4&&!/^(19|20)\d\d$/.test(x));
+  const same=(a,b)=> a.includes(b)||b.includes(a)||sr(a).some(x=>sr(b).some(y=>x===y||(x.length>=5&&x.length===y.length&&lev(x,y)<=2)));
+  const all=[...new Set(ids)], real=all.filter(i=>i&&runs(i).length), par=new Map(real.map(i=>[i,i]));
+  const find=x=>{ while(par.get(x)!==x) x=par.get(x); return x; };
+  for(let i=0;i<real.length;i++) for(let j=i+1;j<real.length;j++) if(same(real[i],real[j])) par.set(find(real[i]),find(real[j]));
+  const rep=new Map(); real.forEach(i=>{ const r=find(i), cur=rep.get(r); if(!cur||i.length>cur.length) rep.set(r,i); });
+  const out=new Map(), reps=[...new Set([...rep.values()])];
+  all.forEach(i=>{ if(real.includes(i)) out.set(i,rep.get(find(i))); else { const c=i&&real.find(r=>r.includes(i)); out.set(i,c?rep.get(find(c)):(reps.length===1?reps[0]:'')); } });
+  return out;
+}
 function eqCanon(){
   if(_eqFor===D.reports&&_eqMap) return _eqMap;
   const g=new Map(); D.reports.forEach(r=>{ if(!nk(r.crane_no)) return; const k=nk(r.customer)+'|'+nk(r.crane_no); if(!g.has(k)) g.set(k,new Set()); g.get(k).add(nk(r.id_no)); });
   const map=new Map();
-  g.forEach((ids,k)=>{ const reps=[]; [...ids].filter(Boolean).sort((a,b)=>b.length-a.length).forEach(id=>{ if(!reps.some(rp=>rp.includes(id))) reps.push(id); });
-    ids.forEach(id=>map.set(k+'|'+id, id?(reps.find(rp=>rp.includes(id))||id):(reps.length===1?reps[0]:''))); });
+  g.forEach((ids,k)=>{ const m=canonIds([...ids]); ids.forEach(id=>map.set(k+'|'+id, m.get(id))); });
   _eqMap=map; _eqFor=D.reports; return map;
 }
 // one key per physical crane: customer + crane no + ID, where an ID that is part of a longer ID for the same crane counts as the same
@@ -509,6 +523,7 @@ function viewOverview(){
     <button class="alert-card ${hs.starting.length||hs.pending?'warning':'good'}" id="alertHol"><span class="alert-symbol">📅</span><span><strong>${hs.starting.length}</strong><span>Holidays starting within 14 days${hs.pending?' · '+hs.pending+' to approve':''}</span></span></button>
   </div>
   ${notificationsCard()}
+  ${portalExtrasCard()}
   ${openBreakdownsCard('oBd')}
   <div class="tiles">
     <div class="tile ${soon?'amber':''}"><b>${soon}</b><span>Due in next 30 days</span></div>
@@ -2355,6 +2370,22 @@ function notifWhen(iso){
 function notifIcon(t){ const x=String(t||'').toLowerCase();
   if(x.indexOf('accepted')>-1) return '✅'; if(/urgent/.test(x)) return '🚨'; if(/note/.test(x)) return '📝';
   if(/job/.test(x)) return '📋'; if(/order|po /.test(x)) return '🧾'; if(/quote/.test(x)) return '💬'; return '🔔'; }
+// work the customers' own teams have logged in the portal: general notes they signed off and miscellaneous jobs they completed
+function portalExtrasCard(){
+  const l=D.extras||[]; if(!l.length) return '';
+  const un=l.filter(x=>!x.verified_at).length;
+  const row=x=>`<div style="display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)"><span style="font-size:18px">${x.kind==='note'?'📝':'🧰'}</span><div style="flex:1;min-width:0"><div><b>${esc(x.customer)}</b> <span class="mute small">${x.kind==='note'?'general note signed off':'extra work logged'}</span></div><div style="white-space:pre-wrap;word-break:break-word">${esc(String(x.text||'').slice(0,300))}</div><div class="mute small">${esc(ukd(String(x.done_date||'').slice(0,10)))} · ${esc(x.done_by_name||'')} (${esc(x.done_by_position||'')})${x.done_note?' — '+esc(x.done_note):''}</div></div>${x.verified_at?'<span class="mute small">✓ checked</span>':`<button class="btn small" data-xver="${esc(x.id)}">Mark checked</button>`}</div>`;
+  return `<div class="card" id="oPx" style="${un?'border-left:5px solid #2e7d32':''}"><details ${un?'open':''}><summary style="cursor:pointer;list-style:none"><h2 style="display:inline;margin:0">🧰 Logged by customers in the portal</h2> <span class="mute small">${un?un+' to check':'all checked'} · ${l.length} in total</span></summary><div style="margin-top:8px">${l.slice(0,10).map(row).join('')}${l.length>10?`<details><summary class="mute small" style="cursor:pointer;padding:8px 0">Show ${l.length-10} older</summary>${l.slice(10).map(row).join('')}</details>`:''}</div></details></div>`;
+}
+document.addEventListener('click',async e=>{
+  const b=e.target.closest&&e.target.closest('[data-xver]'); if(!b) return;
+  e.preventDefault(); e.stopPropagation(); b.disabled=true;
+  try{
+    await api('/rest/v1/portal_extras?id=eq.'+encodeURIComponent(b.dataset.xver),{method:'PATCH',headers:{'Content-Type':'application/json',Prefer:'return=minimal'},body:JSON.stringify({verified_at:new Date().toISOString(),verified_by:(typeof whoName==='function'&&whoName())||''})});
+    const x=(D.extras||[]).find(v=>String(v.id)===b.dataset.xver); if(x) x.verified_at=new Date().toISOString();
+    render();
+  }catch(err){ b.disabled=false; }
+},true);
 function notificationsCard(){
   const l=notifList(); if(!l.length) return '';
   const seen=notifSeen(), un=l.filter(n=>Math.max.apply(null,n._ids)>seen).length;
@@ -3317,7 +3348,7 @@ function render(){
   if(staffHidden(tab)) tab='overview';
   if((tab==='portals'&&!portalSee())||((tab==='backups'||tab==='money'||tab==='insights'||tab==='audit')&&!portalOK())) tab='overview';
   const due=dueList(), rep=repairsList();
-  const badge={overview:notifUnread(),backups:(portalOK()&&backupStale())?'!':0, due:due.filter(d=>d.days<0).length, repairs:rep.open.length, po:D.pos.filter(p=>p.status==='pending'||(p.status==='approved'&&p.order_status==='to_order')).length+(D.quotes||[]).filter(q=>q.status==='new').length, notes:notesLate().length, bookings:D.bookings.filter(b=>b.status==='booked').length+D.visits.filter(v=>v.status==='new').length, folders:D.folders.filter(f=>!f.printed_at).length, hols:D.hol.reqs.filter(r=>r.status==='pending').length, fleet:D.fleet.filter(f=>fleetDays(f)<=30).length, breakdowns:(D.breakdowns||[]).filter(b=>b.status!=='fixed').length+(portalOK()?(D.visits||[]).filter(v=>v.status==='new'&&!(v.breakdown_id&&(D.breakdowns||[]).some(b=>b.id===v.breakdown_id))).length:0)};
+  const badge={overview:notifUnread()+((D.extras||[]).filter(x=>!x.verified_at).length),backups:(portalOK()&&backupStale())?'!':0, due:due.filter(d=>d.days<0).length, repairs:rep.open.length, po:D.pos.filter(p=>p.status==='pending'||(p.status==='approved'&&p.order_status==='to_order')).length+(D.quotes||[]).filter(q=>q.status==='new').length, notes:notesLate().length, bookings:D.bookings.filter(b=>b.status==='booked').length+D.visits.filter(v=>v.status==='new').length, folders:D.folders.filter(f=>!f.printed_at).length, hols:D.hol.reqs.filter(r=>r.status==='pending').length, fleet:D.fleet.filter(f=>fleetDays(f)<=30).length, breakdowns:(D.breakdowns||[]).filter(b=>b.status!=='fixed').length+(portalOK()?(D.visits||[]).filter(v=>v.status==='new'&&!(v.breakdown_id&&(D.breakdowns||[]).some(b=>b.id===v.breakdown_id))).length:0)};
   $('tabs').innerHTML=TABS.filter(([k])=>!staffHidden(k)&&(k!=='portals'||portalSee())&&(k!=='backups'||portalOK())&&(k!=='money'||portalOK())&&(k!=='insights'||portalOK())&&(k!=='audit'||portalOK())).map(([k,l])=>`<button data-t="${k}" class="${k===tab?'on':''}">${l}${badge[k]?`<span class="n ${k==='due'||k==='backups'||k==='breakdowns'||(k==='hols'&&holSummary().clashes.length)?'hot':''}">${badge[k]}</span>`:''}</button>`).join('');
   $('tabs').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;store.set('tab',tab);render();});
   TABS.forEach(([k])=>$('v-'+k).classList.toggle('hide',k!==tab));
